@@ -8,6 +8,12 @@ import shutil
 import subprocess
 from pathlib import Path
 
+READ_ONLY_HINT = (
+    "For a read_only workspace_intent, declare files to read only in read_paths. "
+    "Leave paths empty because it grants write access. Only a write_paths node may "
+    "declare nonempty paths. The final node must leave both lists empty."
+)
+
 # Project only well-known schema locations. In particular, Pydantic may include an
 # untrusted, model-generated property name in the location of an extra field.
 _PLAN_FIELDS = frozenset(
@@ -112,6 +118,7 @@ async def run_graph(payload, address, check):
         RepositoryExplorer,
         RepoSnapshot,
     )
+    from atlasos.planning.planner import _parse_strict_candidate
     from pydantic import ValidationError
 
     root = Path(payload["root"])
@@ -134,6 +141,8 @@ async def run_graph(payload, address, check):
     model = payload["model"]
     image = os.getenv("ATLASOS_SANDBOX_IMAGE", DEFAULT_SANDBOX_IMAGE)
     protocol, host = address
+    repairs = payload.get("planner_repairs", 0)
+    hint = payload.get("read_only_hint", False)
     graph = GraphCodingRun(
         PlanRequest(
             run_id=run_id,
@@ -143,6 +152,8 @@ async def run_graph(payload, address, check):
                 allowed_read_paths=tuple(sorted(names)),
                 allowed_write_paths=writes,
                 max_write_nodes=1,
+                allow_repair=bool(repairs),
+                max_repairs=repairs,
             ),
         ),
         explorer=explorer,
@@ -163,22 +174,37 @@ async def run_graph(payload, address, check):
             env=os.environ, model=model, max_retries=0, require_reported_usage=True
         )
 
+    meta = {"staged_outputs": list(outputs), "planner_attempts": 0, "planner_hint_sent": False}
+
     class DiagnosticPlanner(DeepSeekAdapter):
         schema_fields = None
 
         async def chat(self, messages, options, *, response_format=None):
             from atlasos.planning import RawPlanCandidate
 
+            if hint:
+                options = options.model_copy(
+                    update={"system_prompt": (options.system_prompt or "") + "\n" + READ_ONLY_HINT}
+                )
+                meta["planner_hint_sent"] = True
+            meta["planner_attempts"] += 1
+
             reply = await super().chat(messages, options, response_format=response_format)
             text = "\n".join(b.text for b in reply.content if isinstance(b, TextBlock) and b.text)
-            # Do not repair, alter or approve a plan. The native validator still owns admission.
+            # Mirror this pinned runtime's strict parser for diagnostics. The runtime
+            # alone determines eligibility, retry policy, validation and execution.
+            candidate, issue, _ = _parse_strict_candidate(text)
+            meta["plan_schema_valid"] = candidate is not None
             self.schema_fields = None
-            try:
-                RawPlanCandidate.model_validate_json(text, strict=True)
-            except ValidationError as exc:
-                self.schema_fields = safe_fields(
-                    e["loc"] for e in exc.errors(include_input=False, include_context=False)
-                )
+            if issue == "SCHEMA_INVALID":
+                try:
+                    RawPlanCandidate.model_validate_json(text, strict=True)
+                except ValidationError as exc:
+                    self.schema_fields = safe_fields(
+                        e["loc"] for e in exc.errors(include_input=False, include_context=False)
+                    )
+            if meta["planner_attempts"] == 1:
+                meta.update(first_plan_error=issue, first_plan_error_fields=self.schema_fields)
             return reply
 
     planner = DiagnosticPlanner.from_env(
@@ -186,14 +212,13 @@ async def run_graph(payload, address, check):
     )
     if check:
         return {"status": "READY", "blocking_failures": []}
-    meta = {"staged_outputs": list(outputs)}
     result = {"mode": "planned_dag", "model": model, "graph": meta, "status": "FAILED"}
     try:
         async with asyncio.timeout(max(1, payload["timeout"] - 10)):
             plan = await graph.prepare_planned(
                 planner_adapter=planner,
                 model=model,
-                planner_config=PlannerConfig(model=model, max_tokens=8192),
+                planner_config=PlannerConfig(model=model, max_tokens=8192, max_repairs=repairs),
             )
             meta.update(
                 plan_digest=plan.plan_digest,
@@ -224,6 +249,7 @@ async def run_graph(payload, address, check):
         raise ValueError("graph evidence mismatch")
     result["sandbox"] = evidence["sandbox"]
     meta.update(
+        plan_execution_ok=execution.status == "succeeded",
         workers_started=sum(n.first_adapter_request is not None for n in execution.nodes.values()),
         workers_completed=sum(n.status == "completed" for n in execution.nodes.values()),
         sealed_changes=len(outcome.seal.changed_paths) if outcome.seal else 0,

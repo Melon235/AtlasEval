@@ -1,0 +1,30 @@
+name: planner
+tasks: [A01, A02, A03, H01, H02]
+seed: 42
+study:
+  baseline: dag
+  candidates: [hint, repair]
+  holdout_tasks: [H01, H02]
+model: deepseek-flash
+gateway:
+  provider: openai
+  currency: CNY
+  run_cost: 12
+  input_per_million: 2
+  cached_per_million: 0.04
+  output_per_million: 8
+  max_output: 8192
+  context_window: 1048576
+  thinking: enabled
+  reasoning_effort: high
+  token_estimator: deepseek-v4
+agents:
+  - {name: direct, kind: atlas, mode: main_direct, limits: &limits {tokens: 100000, requests: 40}}
+  - {name: dynamic, kind: atlas, mode: main_dynamic, limits: *limits}
+  - {name: dag, kind: atlas, mode: planned_dag, limits: *limits}
+  - {name: hint, kind: atlas, mode: planned_dag, options: {read_only_hint: true}, limits: *limits}
+  - {name: repair, kind: atlas, mode: planned_dag, options: {planner_repairs: 1}, limits: *limits}
+jobs: 2
+repetitions: 1
+timeout_seconds: 600
+verifier: docker

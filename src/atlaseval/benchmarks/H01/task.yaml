@@ -1,0 +1,5 @@
+prompt: |
+  Fix merge_windows in windows.py to implement the interval contract in docs/windows.md.
+  Preserve the function signature. Change only windows.py.
+allowed: [windows.py]
+checks: [ordering, overlap, touching, invalid, immutable, generated]

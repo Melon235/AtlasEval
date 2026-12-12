@@ -1,0 +1,10 @@
+prompt: |
+  Read orders.jsonl and prices.json. For each order ID keep the row with the
+  greatest revision, regardless of file order. There are no revision ties.
+  Count only orders whose chosen row is paid. Compute gross cents by region
+  as the sum of units times the listed price in cents. Ignore regions without
+  a paid order. Write only output/totals.json as an object with exactly two
+  fields: gross (object of region to integer cents) and ids (sorted array of
+  paid order IDs). Leave all input files unchanged.
+allowed: [output/totals.json]
+checks: [schema, ids, gross]

@@ -115,11 +115,28 @@ class Agent(Record):
         if self.kind in ("fixture", "harbor"):
             raise ValueError("use a named adapter, not an internal backend")
         if self.kind == "atlas":
-            workers = self.options.get("workers", 2)
-            if set(self.options) - {"workers"} or type(workers) is not int or not 1 <= workers <= 4:
-                raise ValueError("Atlas supports workers from 1 to 4")
-            if self.options and self.mode != "main_dynamic":
-                raise ValueError("workers requires main_dynamic")
+            if self.mode == "planned_dag":
+                repairs = self.options.get("planner_repairs", 0)
+                hint = self.options.get("read_only_hint", False)
+                if (
+                    set(self.options) - {"planner_repairs", "read_only_hint"}
+                    or type(repairs) is not int
+                    or repairs not in (0, 1)
+                    or type(hint) is not bool
+                ):
+                    raise ValueError(
+                        "planned_dag accepts planner_repairs 0 or 1 and read_only_hint bool"
+                    )
+            else:
+                workers = self.options.get("workers", 2)
+                if (
+                    set(self.options) - {"workers"}
+                    or type(workers) is not int
+                    or not 1 <= workers <= 4
+                ):
+                    raise ValueError("Atlas supports workers from 1 to 4")
+                if self.options and self.mode != "main_dynamic":
+                    raise ValueError("workers requires main_dynamic")
         if (
             self.kind
             in {
@@ -163,6 +180,53 @@ class Agent(Record):
         return self.kind
 
 
+class PairedStudy(Record):
+    """Predeclare interventions and the transfer split before observing scores."""
+
+    baseline: Name
+    candidates: list[Name] = Field(min_length=1)
+    holdout_tasks: list[Name] = Field(min_length=1)
+
+    def check(self, agents, tasks):
+        by_name = {a.name: a for a in agents}
+        members = [self.baseline, *self.candidates]
+        if len(set(members)) != len(members) or not set(members) <= by_name.keys():
+            raise ValueError("study needs distinct known agents")
+        if len(set(self.holdout_tasks)) != len(self.holdout_tasks) or not set(
+            self.holdout_tasks
+        ) < set(tasks):
+            raise ValueError("study needs distinct holdout tasks and development tasks")
+        if any(a.limits != by_name[self.baseline].limits for a in agents):
+            raise ValueError("study requires equal agent limits")
+        base = by_name[self.baseline]
+        for name in self.candidates:
+            agent = by_name[name]
+            omit = {"name", "series", "options"}
+            if base.model_dump(exclude=omit) != agent.model_dump(exclude=omit):
+                raise ValueError("candidate identity, mode or controls differ")
+            self.factor(base, agent)
+
+    def check_split(self, problems: dict[str, str]):
+        held = set(self.holdout_tasks)
+        if {problems[t] for t in held} & {p for t, p in problems.items() if t not in held}:
+            raise ValueError("variants of one problem cannot cross the holdout split")
+
+    @staticmethod
+    def factor(base, candidate):
+        defaults = (
+            {"planner_repairs": 0, "read_only_hint": False} if base.mode == "planned_dag" else {}
+        )
+        a, b = defaults | base.options, defaults | candidate.options
+        changed = [
+            k
+            for k in a.keys() | b.keys()
+            if k not in a or k not in b or type(a[k]) is not type(b[k]) or a[k] != b[k]
+        ]
+        if len(changed) != 1:
+            raise ValueError("each candidate must change exactly one option")
+        return changed[0]
+
+
 class Experiment(Record):
     name: Name
     agents: list[Agent] = Field(min_length=1)
@@ -175,6 +239,7 @@ class Experiment(Record):
     timeout_seconds: int = Field(ge=1, le=850, default=120)
     verifier: Literal["trusted", "docker"] = "docker"
     model: str | None = None
+    study: PairedStudy | None = None
 
     @model_validator(mode="after")
     def check_matrix(self):
@@ -184,6 +249,8 @@ class Experiment(Record):
             raise ValueError("duplicate task or agent name")
         if set(self.cases) - set(self.tasks):
             raise ValueError("unused case")
+        if self.study:
+            self.study.check(self.agents, self.tasks)
         if (
             any(
                 a.backend not in {"fixture", "lab"} and a.kind != "atlas-offline"
@@ -297,6 +364,14 @@ class Telemetry(Record):
     sandbox_host_separation: bool | None = None
     sandbox_destroyed: bool | None = None
     plan_digest: str | None = None
+    planner_attempts: int | None = Field(None, ge=0, le=2)
+    planner_hint_sent: bool | None = None
+    first_plan_error: (
+        Literal["SCHEMA_INVALID", "EMPTY_OUTPUT", "JSON_SYNTAX_ERROR", "DUPLICATE_JSON_KEY"] | None
+    ) = None
+    first_plan_error_fields: list[str] | None = None
+    plan_schema_valid: bool | None = None
+    plan_execution_ok: bool | None = None
     plan_error_fields: list[str] | None = None
     planned_nodes: int | None = Field(None, ge=0)
     plan_edges: int | None = Field(None, ge=0)

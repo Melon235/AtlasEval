@@ -12,6 +12,38 @@ def run(req: Request) -> Response:
 
     from .. import atlasbench
 
+    if req.task_id == "H01":
+        target = work / "windows.py"
+        code = (
+            target.read_text()
+            .replace("windows.sort()", "windows = sorted(windows)")
+            .replace("start <=", "start <")
+            .replace("[0], end)", "[0], max(result[-1][1], end))")
+        )
+        if kind == "reference":
+            code = code.replace(
+                "        if result",
+                "        if start > end: raise ValueError()\n"
+                "        if start == end: continue\n        if result",
+            )
+        target.write_text(code)
+        return Response(work)
+    if req.task_id == "H02":
+        latest = {}
+        for line in (work / "orders.jsonl").read_text().splitlines():
+            row = json.loads(line)
+            previous = latest.get(row["id"])
+            if kind == "partial" or not previous or row["revision"] > previous["revision"]:
+                latest[row["id"]] = row
+        prices = json.loads((work / "prices.json").read_text())
+        gross, ids = {}, []
+        for key, row in latest.items():
+            if row["state"] == "paid":
+                ids.append(key)
+                area = row["region"]
+                gross[area] = gross.get(area, 0) + row["units"] * prices[row["sku"]]
+        (work / "output/totals.json").write_text(json.dumps({"gross": gross, "ids": sorted(ids)}))
+        return Response(work)
     if req.task_id in atlasbench.CATALOG:
         family, index = atlasbench.CATALOG[req.task_id]
         if kind == "reference":

@@ -1,0 +1,112 @@
+"""Exercise the pinned Atlas validator and repair budget with offline provider replies.
+
+No input in this probe can reach execution. The second proposal deliberately
+violates a permission rule so that no sandbox service is needed.
+"""
+
+import json
+import os
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
+
+from atlaseval import gateway
+from atlaseval.adapters import atlas
+from atlaseval.adapters.atlas_dag import READ_ONLY_HINT
+from atlaseval.config import load
+from atlaseval.domain import Execution
+from atlaseval.ports import Request
+from atlaseval.tasks import prepare
+
+
+def reply(model, bad_schema):
+    node = dict(node_id="write", objective="Update", profile_alias="coding_worker", title="Update")
+    if bad_schema:
+        node["private_unexpected_field"] = "do_not_export"
+    else:
+        node["workspace_intent"] = dict(mode="read_only", paths=["windows.py"])
+    proposal = dict(
+        nodes=[
+            node,
+            dict(node_id="end", objective="End", profile_alias="general_worker", title="End"),
+        ],
+        execution_edges=[dict(source_node="write", target_node="end")],
+        final_node="end",
+    )
+    msg = dict(role="assistant", content=json.dumps(proposal))
+    return 200, json.dumps(
+        dict(
+            id="fake",
+            object="chat.completion",
+            model=model,
+            created=1,
+            choices=[dict(index=0, message=msg, finish_reason="stop")],
+            usage=dict(prompt_tokens=1200, completion_tokens=200, total_tokens=1400),
+        )
+    ).encode()
+
+
+def probe(config, agent, bad_schema):
+    cfg = config.gateway.model_copy(
+        update={"provider": "offline", "token_estimator": "bytes", "bind": "127.0.0.1"}
+    )
+    calls = []
+
+    def mock(body):
+        calls.append(READ_ONLY_HINT in body["messages"][0]["content"])
+        return reply(body["model"], bad_schema and len(calls) == 1)
+
+    ledger = gateway.Ledger(cfg)
+    with (
+        TemporaryDirectory() as tmp,
+        patch.object(gateway, "mock_completion", mock),
+        gateway.serve(gateway.Meter(ledger, agent, config.model, 60)) as meter,
+    ):
+        root = Path(tmp)
+        workspace = root / "seed"
+        task = prepare("H01", workspace)
+        result = atlas.run(
+            Request(
+                agent,
+                task.prompt,
+                workspace,
+                root,
+                60,
+                config.model,
+                base_url=meter.url,
+                token=meter.key,
+                write_paths=tuple(task.allowed),
+            )
+        )
+        t = result.telemetry
+        expected = 1 + int(bad_schema and agent.options.get("planner_repairs", 0))
+        expect_hint = agent.options.get("read_only_hint", False)
+        assert result.status == Execution.ERROR and not result.workspace and not t.plan_digest
+        assert (
+            calls == [expect_hint] * expected
+            and expected == t.planner_attempts == meter.counts["model"]
+        )
+        assert t.planner_hint_sent == expect_hint and meter.tokens == 1400 * expected
+        assert t.first_plan_error == ("SCHEMA_INVALID" if bad_schema else None)
+        assert not bad_schema or t.first_plan_error_fields == ["nodes.[].?"]
+        assert "private_unexpected_field" not in str(t) and "do_not_export" not in str(t)
+        if bad_schema and expected == 1:
+            assert result.note.endswith("SCHEMA_INVALID") and t.plan_schema_valid is False
+        else:
+            assert t.plan_schema_valid is True
+            assert result.note.endswith("READ_ONLY_WITH_WRITE_PATHS")
+            assert "nodes.[].workspace_intent.paths" in t.plan_error_fields
+        print(
+            agent.name, "schema" if bad_schema else "permission", expected, result.note, flush=True
+        )
+
+
+if __name__ == "__main__":
+    os.environ.pop("DEEPSEEK_API_KEY", None)
+    os.environ.pop("OPEN_SANDBOX_API_KEY", None)
+    os.environ["OPEN_SANDBOX_ENDPOINT"] = "127.0.0.1:1"
+    exp = load(Path(__file__).resolve().parents[1] / "configs/planner.yaml")
+    for a in exp.agents:
+        if a.mode == "planned_dag":
+            for invalid in (True, False):
+                probe(exp, a, invalid)

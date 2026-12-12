@@ -163,6 +163,8 @@ def execute(
     agents = {a.name: a for a in exp.agents}
     seeds = {t: root / "inputs" / t for t in exp.tasks}
     suite = {t: tasks.prepare(t, seeds[t], exp.cases) for t in exp.tasks}
+    if exp.study:
+        exp.study.check_split({t: task.problem for t, task in suite.items()})
     manifest = {
         "schema": 2,
         "client_image": os.environ.get("ATLAS_EVAL_CLIENT_IMAGE")
