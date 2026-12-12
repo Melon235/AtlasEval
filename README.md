@@ -2,9 +2,20 @@
 
 AtlasEval 是面向完整 Agent 的评测框架。提供任务、工作区和受控服务，记录 Agent 的模型调用、工具操作与委派，独立验证最终产物和可观测副作用。可以比较多个 Agent，也可以对同一个 Agent 的版本、并发度和重试策略做回归测试。
 
-**0.3.1** 支持 AtlasRuntime、Qwen Code、Kimi Code、外部命令、HTTP 服务和 Python 插件。Harbor 负责部分 Agent 的执行环境，AtlasEval 负责实验设计、证据、判分和统计。
+**0.4.0** 支持 AtlasRuntime、Qwen Code、Kimi Code、外部命令、HTTP 服务和 Python 插件。Harbor 负责部分 Agent 的执行环境，AtlasEval 负责实验设计、证据、判分和统计。
 
-[使用指南](docs/guide.md) · [LLM 评审与 Agent RSI](docs/rsi.md) · [设计草案](docs/design.md) · [框架调研与源码索引](docs/research.md) · [实验协议](docs/protocol.md) · [接入与扩展](docs/integration.md) · [第三方来源](THIRD_PARTY.md)
+[使用指南](docs/guide.md) · [配对实验](docs/study.md) · [LLM 评审与 Agent RSI](docs/rsi.md) · [设计草案](docs/design.md) · [框架调研与源码索引](docs/research.md) · [实验协议](docs/protocol.md) · [接入与扩展](docs/integration.md) · [第三方来源](THIRD_PARTY.md)
+
+## 验证 Agent 的一项改动
+
+可以先用本地故障模拟器验证重试策略。第二条命令中的路径替换为第一条命令输出的实验目录。
+
+```bash
+uv run atlaseval run configs/study.yaml
+uv run atlaseval study runs/<实验目录>
+```
+
+实验前声明对照组、每个候选组唯一改变的选项和留出题。实验后查看 `study/report.html`、`study/summary.json` 和 `study/decisions.jsonl`。后者可供 Agent RSI 读取，包含证据摘要、配对试次、回归与复验建议。详见[配对实验](docs/study.md)。
 
 ## 先运行一个无需密钥的实验
 
@@ -48,6 +59,8 @@ uv run atlaseval regrade runs/<实验目录> --trust-local
 | [calibration](configs/calibration.yaml) | 校准判题、统计与报告 | 只需 Python 环境 |
 | [atlas-smoke](configs/atlas-smoke.yaml) | 实际调用 Atlas CLI 的 Direct 和 Dynamic 两种模式，验证写入与交接 | 已安装 AtlasRuntime，含持久化依赖，使用确定性脚本 |
 | [harbor-smoke](configs/harbor-smoke.yaml) | Harbor 空操作与参考解共用 Docker 判题器 | Harbor 0.28.0、Docker，可拉取镜像 |
+| [study](configs/study.yaml) | 本地校准配对统计和回归建议 | 本机回环端口 |
+| [planner](configs/planner.yaml) | 高强度思考，Direct、Dynamic 及三种 PlanDAG 配置，每组五题 | AtlasRuntime、本机 OpenSandbox、Docker、真实模型 |
 | [thinking](configs/thinking.yaml) | DeepSeek Flash 高强度思考，Atlas Planned DAG、Qwen Code、Kimi Code 各做三题 | AtlasRuntime、本机 OpenSandbox、Docker、Harbor、真实模型 |
 | [pilot](configs/pilot.yaml) | Atlas Direct、Qwen Code、Kimi Code CLI 各做三题 | 真实模型、Atlas 的 OpenSandbox、Harbor、Docker |
 | [ablation](configs/ablation.yaml) | Atlas Direct / Dynamic 配对比较，含过期文档干扰 | 真实模型、Atlas 的 OpenSandbox、Docker |

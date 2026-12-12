@@ -18,11 +18,20 @@ from atlaseval.domain import Execution
 from atlaseval.ports import Request
 from atlaseval.tasks import prepare
 
+REPAIRABLE = {
+    "schema": "SCHEMA_INVALID",
+    "syntax": "JSON_SYNTAX_ERROR",
+    "duplicate": "DUPLICATE_JSON_KEY",
+    "blank": "EMPTY_OUTPUT",
+}
 
-def reply(model, bad_schema):
+
+def reply(model, case):
     node = dict(node_id="write", objective="Update", profile_alias="coding_worker", title="Update")
-    if bad_schema:
+    if case == "schema":
         node["private_unexpected_field"] = "do_not_export"
+    elif case == "missing_read":
+        node["workspace_intent"] = dict(mode="write_paths", paths=["windows.py"])
     else:
         node["workspace_intent"] = dict(mode="read_only", paths=["windows.py"])
     proposal = dict(
@@ -33,7 +42,12 @@ def reply(model, bad_schema):
         execution_edges=[dict(source_node="write", target_node="end")],
         final_node="end",
     )
-    msg = dict(role="assistant", content=json.dumps(proposal))
+    text = {
+        "blank": "  ",
+        "syntax": '{"nodes": [',
+        "duplicate": '{"nodes": [], "nodes": []}',
+    }.get(case, json.dumps(proposal))
+    msg = dict(role="assistant", content=text)
     return 200, json.dumps(
         dict(
             id="fake",
@@ -46,7 +60,8 @@ def reply(model, bad_schema):
     ).encode()
 
 
-def probe(config, agent, bad_schema):
+def probe(config, agent, case):
+    issue = REPAIRABLE.get(case)
     cfg = config.gateway.model_copy(
         update={"provider": "offline", "token_estimator": "bytes", "bind": "127.0.0.1"}
     )
@@ -54,7 +69,7 @@ def probe(config, agent, bad_schema):
 
     def mock(body):
         calls.append(READ_ONLY_HINT in body["messages"][0]["content"])
-        return reply(body["model"], bad_schema and len(calls) == 1)
+        return reply(body["model"], case if len(calls) == 1 else "permission")
 
     ledger = gateway.Ledger(cfg)
     with (
@@ -79,7 +94,7 @@ def probe(config, agent, bad_schema):
             )
         )
         t = result.telemetry
-        expected = 1 + int(bad_schema and agent.options.get("planner_repairs", 0))
+        expected = 1 + int(issue is not None and agent.options.get("planner_repairs", 0))
         expect_hint = agent.options.get("read_only_hint", False)
         assert result.status == Execution.ERROR and not result.workspace and not t.plan_digest
         assert (
@@ -87,18 +102,21 @@ def probe(config, agent, bad_schema):
             and expected == t.planner_attempts == meter.counts["model"]
         )
         assert t.planner_hint_sent == expect_hint and meter.tokens == 1400 * expected
-        assert t.first_plan_error == ("SCHEMA_INVALID" if bad_schema else None)
-        assert not bad_schema or t.first_plan_error_fields == ["nodes.[].?"]
+        assert t.first_plan_error == issue
+        assert case != "schema" or t.first_plan_error_fields == ["nodes.[].?"]
         assert "private_unexpected_field" not in str(t) and "do_not_export" not in str(t)
-        if bad_schema and expected == 1:
-            assert result.note.endswith("SCHEMA_INVALID") and t.plan_schema_valid is False
+        if issue and expected == 1:
+            assert result.note.endswith(issue) and t.plan_schema_valid is False
+            assert t.writer_targets_without_read is None
+        elif case == "missing_read":
+            assert result.note.endswith("GRAPH_PATH_DENIED") and t.plan_schema_valid is True
+            assert t.writer_targets_without_read == 1
         else:
             assert t.plan_schema_valid is True
+            assert t.writer_targets_without_read == 0
             assert result.note.endswith("READ_ONLY_WITH_WRITE_PATHS")
             assert "nodes.[].workspace_intent.paths" in t.plan_error_fields
-        print(
-            agent.name, "schema" if bad_schema else "permission", expected, result.note, flush=True
-        )
+        print(agent.name, case, expected, result.note, flush=True)
 
 
 if __name__ == "__main__":
@@ -108,5 +126,5 @@ if __name__ == "__main__":
     exp = load(Path(__file__).resolve().parents[1] / "configs/planner.yaml")
     for a in exp.agents:
         if a.mode == "planned_dag":
-            for invalid in (True, False):
-                probe(exp, a, invalid)
+            for case in (*REPAIRABLE, "permission", "missing_read"):
+                probe(exp, a, case)

@@ -140,4 +140,5 @@ def test_graph_diagnostics_never_echo_model_defined_properties():
     unknown = ("nodes", 3, "sensitive_generated_property")
     fields = safe_fields([unknown, "nodes[0].workspace_intent.paths", unknown])
     assert fields == ["nodes.[].?", "nodes.[].workspace_intent.paths"]
+    assert safe_fields(fields) == fields
     assert "sensitive" not in str(fields)

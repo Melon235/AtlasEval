@@ -28,13 +28,13 @@ _PLAN_FIELDS = frozenset(
 def safe_fields(paths):
     fields = []
     for path in paths:
-        parts = re.findall(r"\w+", path) if isinstance(path, str) else path
+        parts = re.findall(r"\w+|\[\]|\?", path) if isinstance(path, str) else path
         names = []
         for part in parts[:12]:
             key = str(part)
             if key in _PLAN_FIELDS:
                 names.append(key)
-            elif re.fullmatch("[0-9]{1,3}", key):
+            elif key == "[]" or re.fullmatch("[0-9]{1,3}", key):
                 names.append("[]")
             else:
                 names.append("?")
@@ -195,6 +195,16 @@ async def run_graph(payload, address, check):
             # alone determines eligibility, retry policy, validation and execution.
             candidate, issue, _ = _parse_strict_candidate(text)
             meta["plan_schema_valid"] = candidate is not None
+            # A count of literal pairs, never file names or a replacement for Host decisions.
+            meta["writer_targets_without_read"] = (
+                sum(
+                    len(set(n.workspace_intent.paths) - set(n.workspace_intent.read_paths))
+                    for n in candidate.nodes
+                    if n.workspace_intent.mode == "write_paths"
+                )
+                if candidate is not None
+                else None
+            )
             self.schema_fields = None
             if issue == "SCHEMA_INVALID":
                 try:

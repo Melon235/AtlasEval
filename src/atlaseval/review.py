@@ -8,10 +8,11 @@ from typing import Annotated, Literal
 import yaml
 from pydantic import Field
 
-from .domain import Agent, Experiment, GatewayConfig, Grade, Limits, Receipt, Record, Slot
+from .domain import Agent, Experiment, GatewayConfig, Limits, Record, Slot
 from .engine import new_id
+from .evidence import category, verified_grade
 from .gateway import Ledger, Meter
-from .storage import fingerprint, read_json, snapshot, write_json
+from .storage import fingerprint, read_json, write_json
 
 Text = Annotated[str, Field(min_length=4, max_length=500, pattern=r"\S")]
 
@@ -47,6 +48,8 @@ SYSTEM = """You review software agents. Return one JSON object with the single k
 Use Chinese for the four free-text fields. Use a short prioritized list of independent,
 testable hypotheses. Cite E IDs for one subject per proposal. Cover observed failures first.
 Use cross-subject comparisons only to spot patterns. A blocked plan has no worker result.
+A second planner attempt indicates a retry. Check first_plan_error separately from the
+last schema result. A valid schema alone does not mean a frozen or executed plan.
 Counts do not reveal motives. Do not assume the cause of a failed check, unseen code,
 or missing telemetry. For unknown verdicts recommend instrumentation only. Abstain by
 returning an empty array when evidence is insufficient. Do not change scores, propose
@@ -57,36 +60,6 @@ input, output, cached input, reasoning (already in output) and estimated input c
 Each experiment needs a baseline, a single intervention and a specific success criterion
 on held-out tasks. Return no markdown. Every proposal must follow this JSON schema:
 """ + json.dumps(Proposal.model_json_schema(), separators=(",", ":"))
-
-
-def _category(g):
-    r = g.receipt
-    if g.verdict == "unknown":
-        return "unknown"
-    if g.verdict == "pass":
-        return "passed"
-    if r.note.startswith("atlas graph: "):
-        code = r.note.split(": ", 1)[1]
-        if not r.telemetry.plan_digest:
-            if code in {
-                "SCHEMA_INVALID",
-                "EMPTY_OUTPUT",
-                "JSON_SYNTAX_ERROR",
-                "DUPLICATE_JSON_KEY",
-                "READ_ONLY_WITH_WRITE_PATHS",
-                "UNORDERED_WORKSPACE_ACCESS",
-                "FINAL_WORKSPACE_ACCESS_DENIED",
-                "GRAPH_PATH_DENIED",
-                "GRAPH_TOOLS_DENIED",
-            }:
-                return "plan_" + code.lower()
-            return "before_plan_freeze"
-        return "graph_execution"
-    if r.execution == "budget_exceeded":
-        return "gateway_limit" if r.note.startswith("limit: ") else "agent_limit"
-    if g.forbidden:
-        return "write_scope"
-    return "behavior" if r.execution == "completed" else r.execution.value
 
 
 def packet(root: Path):
@@ -103,18 +76,8 @@ def packet(root: Path):
             raise ValueError("duplicate trial")
         seen.add(slot.id)
         trial = root / "trials" / slot.id
-        raw = read_json(trial / "grade.json")
-        g = Grade.model_validate(raw)
+        g, digest = verified_grade(trial, slot, manifest["tasks"][slot.task])
         r = g.receipt
-        task = manifest["tasks"][slot.task]
-        if (
-            r.slot != slot
-            or Receipt.model_validate(read_json(trial / "receipt.json")) != r
-            or g.checker_digest != task["checker_digest"]
-            or r.input_digest != task["input_digest"]
-            or (r.files is not None and snapshot(trial / "submission") != r.files)
-        ):
-            raise ValueError(f"evidence mismatch in {slot.id}")
         alias, agent = agents[slot.agent]
         t = r.telemetry
         models = [
@@ -130,7 +93,7 @@ def packet(root: Path):
             "trial": slot.id,
             "agent": slot.agent,
             "task": slot.task,
-            "grade_sha256": fingerprint(raw),
+            "grade_sha256": digest,
         }
         rows.append(
             dict(
@@ -139,7 +102,7 @@ def packet(root: Path):
                 case=cases[slot.task],
                 verdict=g.verdict.value,
                 execution=r.execution.value,
-                category=_category(g),
+                category=category(g),
                 functional=g.functional.value,
                 failed_checks=sum(not ok for ok in g.checks.values()),
                 checks=len(g.checks),
@@ -154,6 +117,13 @@ def packet(root: Path):
                 else None,
                 tool_calls=t.tool_calls,
                 planned_nodes=t.planned_nodes,
+                planner_attempts=t.planner_attempts,
+                first_plan_error=t.first_plan_error,
+                first_plan_error_fields=safe_fields(t.first_plan_error_fields or []),
+                plan_schema_valid=t.plan_schema_valid,
+                writer_targets_without_read=t.writer_targets_without_read,
+                plan_frozen=bool(t.plan_digest) if t.planner_attempts is not None else None,
+                plan_execution_ok=t.plan_execution_ok,
                 plan_error_fields=safe_fields(t.plan_error_fields or []),
                 model_calls=[
                     dict(
@@ -175,7 +145,7 @@ def packet(root: Path):
         )
     if not rows:
         raise ValueError("no evidence")
-    return {"version": 2, "manifest_sha256": fingerprint(manifest), "facts": rows, "refs": refs}
+    return {"version": 3, "manifest_sha256": fingerprint(manifest), "facts": rows, "refs": refs}
 
 
 def validate(review: Review, bundle):

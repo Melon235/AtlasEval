@@ -96,6 +96,21 @@ def report(run_dir: Path):
         show(run_dir, render(run_dir))
 
 
+@app.command()
+def study(run_dir: Path, regrade: Path | None = None):
+    """Analyze a predeclared paired study offline. Optionally verify a full regrade."""
+    from .study import publish
+
+    with errors():
+        dest = publish(run_dir, regrade)
+        typer.echo(f"Study: {dest / 'report.html'}")
+        summary = read_json(dest / "summary.json")
+        for item in summary["decisions"]:
+            typer.echo(f"{item['candidate']} vs {item['baseline']} · {item['state']}")
+        if any(r["unknown"] for r in summary["splits"]["all"].values()):
+            raise typer.Exit(2)
+
+
 @app.command("review")
 def review(
     run_dir: Path,

@@ -1,0 +1,19 @@
+# Offline calibration for the paired study workflow.
+name: retry-study
+tasks: [reliability01, tools01, reliability03, reliability04]
+study:
+  baseline: once
+  candidates: [retry]
+  holdout_tasks: [reliability03, reliability04]
+model: synthetic
+gateway:
+  provider: offline
+  input_per_million: 2
+  output_per_million: 8
+  max_output: 64
+  context_window: 4096
+agents:
+  - {name: once, kind: lab, options: {retries: 0}}
+  - {name: retry, kind: lab, options: {retries: 1}}
+jobs: 2
+verifier: trusted

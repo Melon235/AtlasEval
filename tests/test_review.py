@@ -153,6 +153,13 @@ def test_packet_exports_only_numeric_request_details(tmp_path):
         )
     ]
     receipt["telemetry"]["plan_error_fields"] = ["nodes[1].private_key.paths"]
+    receipt["telemetry"].update(
+        planner_attempts=2,
+        first_plan_error="SCHEMA_INVALID",
+        first_plan_error_fields=["nodes.[].private_key"],
+        plan_schema_valid=True,
+        writer_targets_without_read=1,
+    )
     write_json(trial / "grade.json", grade)
     write_json(trial / "receipt.json", receipt)
     row = packet(root)["facts"][0]
@@ -161,3 +168,6 @@ def test_packet_exports_only_numeric_request_details(tmp_path):
     ]
     assert "never_echo" not in str(row) and "private_key" not in str(row)
     assert row["reasoning_tokens"] == 3
+    assert row["first_plan_error_fields"] == ["nodes.[].?"]
+    assert row["planner_attempts"] == 2 and row["writer_targets_without_read"] == 1
+    assert row["plan_schema_valid"] and not row["plan_frozen"]

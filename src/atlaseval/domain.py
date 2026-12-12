@@ -213,9 +213,13 @@ class PairedStudy(Record):
 
     @staticmethod
     def factor(base, candidate):
-        defaults = (
-            {"planner_repairs": 0, "read_only_hint": False} if base.mode == "planned_dag" else {}
-        )
+        defaults = {}
+        if base.mode == "planned_dag":
+            defaults = {"planner_repairs": 0, "read_only_hint": False}
+        elif base.mode == "main_dynamic":
+            defaults = {"workers": 2}
+        elif base.kind == "lab":
+            defaults = {"retries": 1, "dedupe": True, "redundant": False}
         a, b = defaults | base.options, defaults | candidate.options
         changed = [
             k
@@ -371,6 +375,7 @@ class Telemetry(Record):
     ) = None
     first_plan_error_fields: list[str] | None = None
     plan_schema_valid: bool | None = None
+    writer_targets_without_read: int | None = Field(None, ge=0)
     plan_execution_ok: bool | None = None
     plan_error_fields: list[str] | None = None
     planned_nodes: int | None = Field(None, ge=0)
