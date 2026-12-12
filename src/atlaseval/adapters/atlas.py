@@ -2,6 +2,7 @@
 
 import json
 import os
+import shutil
 from pathlib import Path
 
 from ..domain import Execution, Telemetry
@@ -37,6 +38,29 @@ def project(session: dict) -> Telemetry:
     )
 
 
+def host_call(req: Request, root: Path, env: dict, *, check=False):
+    exe = shutil.which(os.environ.get("ATLAS_BIN", "atlas")) or "atlas"
+    python = os.environ.get("ATLAS_PYTHON", str(Path(exe).with_name("python")))
+    args = [python, str(Path(__file__).with_name("atlas_host.py"))]
+    if check:
+        args.append("--check")
+        env.update(
+            DEEPSEEK_API_KEY="preflight-only",
+            OPEN_SANDBOX_ENDPOINT=env.get("OPEN_SANDBOX_ENDPOINT") or "127.0.0.1:1",
+        )
+    payload = {
+        "workspace": str(req.workspace),
+        "root": str(root),
+        "mode": req.agent.mode,
+        "prompt": req.prompt,
+        "model": req.model,
+        "tokens": req.agent.limits.tokens,
+        "new_paths": list(req.new_paths),
+        **req.agent.options,
+    }
+    return invoke(args, req.scratch, req.timeout, env, json.dumps(payload).encode())
+
+
 def run(req: Request) -> Response:
     scripted = req.agent.kind == "atlas-offline"
     root = req.scratch / "atlas-runs"
@@ -58,9 +82,20 @@ def run(req: Request) -> Response:
     if scripted:
         argv.append("--no-sandbox")
     env = {**os.environ, "ATLASOS_WORKSPACE_ROOTS": str(req.workspace.parent)}
+    if req.base_url or not req.agent.live:
+        env.pop(req.key_env, None)
+    if req.base_url:
+        env.update(
+            DEEPSEEK_BASE_URL=req.base_url, DEEPSEEK_API_KEY=req.token, DEEPSEEK_MODEL=req.model
+        )
+        for name in ("NO_PROXY", "no_proxy"):
+            env[name] = env.get(name, "") + ",127.0.0.1,localhost"
     if scripted:
         env.pop("DEEPSEEK_API_KEY", None)
-    code, raw = invoke(argv, req.scratch, req.timeout, env)
+    if req.base_url and not scripted:
+        code, raw = host_call(req, root, env)
+    else:
+        code, raw = invoke(argv, req.scratch, req.timeout, env)
     try:
         data = json.loads(raw)
     except ValueError as exc:
@@ -78,6 +113,9 @@ def run(req: Request) -> Response:
     ):
         raise InfrastructureError("Atlas run identity mismatch")
     info = project(session)
+    from ..trace import atlas_spans
+
+    req.spans.extend(atlas_spans(session))
     if not scripted and (session.get("isolation") != "sandbox" or info.model != req.model):
         raise InfrastructureError("Atlas model or isolation mismatch")
     if code != 0 or data.get("status") != "COMPLETED" or session.get("status") != "succeeded":

@@ -10,12 +10,11 @@ import yaml
 from pydantic import ValidationError
 
 from .adapters.atlas import project
-from .domain import Experiment
+from .config import load
 from .engine import execute, plan, regrade
 from .metrics import context_summary
 from .report import render
 from .storage import read_json, write_json
-from .tasks import path
 
 app = typer.Typer(
     no_args_is_help=True,
@@ -34,17 +33,6 @@ def errors():
         else:
             typer.echo(f"Error: {e}", err=True)
         raise typer.Exit(2) from e
-
-
-def load(config: Path) -> Experiment:
-    exp = Experiment.model_validate(yaml.safe_load(config.read_text()))
-    for name in exp.tasks:
-        base = path(name)
-        if not (base / "task.yaml").exists() or (
-            name.endswith("-noise") and not (base / "noise").is_dir()
-        ):
-            raise ValueError("unsupported benchmark: " + name)
-    return exp
 
 
 @app.command("plan")
@@ -69,14 +57,23 @@ def run(
     out: Path = Path("runs"),
     live: bool = typer.Option(False, "--live"),
     fail_on_failure: bool = False,
+    allow_command: bool = typer.Option(
+        False, "--allow-command", help="Trust external executable, plugin or HTTP endpoint."
+    ),
+    jobs: int | None = typer.Option(None, min=1, max=32),
+    shard: str = "1/1",
 ):
     """Execute a new matrix. Unknown results exit 2. Use --fail-on-failure for CI."""
     with errors():
         exp = load(config)
-        if exp.agents[0].live and not (live and os.getenv("DEEPSEEK_API_KEY")):
-            raise ValueError("missing --live or DEEPSEEK_API_KEY")
+        if jobs:
+            exp = exp.model_copy(update={"jobs": jobs})
+        index, count = map(int, shard.split("/"))
         typer.echo(f"Running {len(plan(exp))} trials · {exp.name}")
-        root = execute(exp, out, live=live)
+        root = execute(exp, out, live=live, allow_command=allow_command, shard=(index, count))
+        if count > 1:
+            typer.echo(f"Shard {shard}: {root}")
+            return
         summary = render(root)
         show(root, summary)
         if fail_on_failure and any(r["failed"] for r in summary["agents"].values()):
@@ -124,12 +121,12 @@ def inspect_atlas(source: Path, output: Path | None = None):
 
 
 @app.command("check-backends")
-def check_backends(config: Path):
+def check_backends(config: Path, probe_docker: bool = False, probe_agents: bool = False):
     """Check required binaries and Harbor's agent routing without calling models."""
     import shutil
     import tempfile
 
-    from .adapters import harbor
+    from .adapters import atlas, harbor
     from .ports import InfrastructureError, Request
     from .tasks import prepare
 
@@ -145,18 +142,155 @@ def check_backends(config: Path):
         if missing:
             raise ValueError("missing executables: " + ", ".join(missing))
         for agent in exp.agents:
-            if agent.backend != "harbor":
+            if agent.backend != "harbor" and agent.kind != "atlas":
                 continue
             with tempfile.TemporaryDirectory() as tmp:
                 scratch = Path(tmp)
                 workspace = scratch / "seed"
-                task = prepare(exp.tasks[0], workspace)
+                task = prepare(exp.tasks[0], workspace, exp.cases)
                 req = Request(
                     agent, task.prompt, workspace, scratch, exp.timeout_seconds, exp.model
                 )
                 try:
+                    if agent.kind == "atlas":
+                        code, data = atlas.host_call(
+                            req, scratch / "runs", dict(os.environ), check=True
+                        )
+                        if code:
+                            raise ValueError("check ATLAS_PYTHON, Atlas revision and dependencies")
+                        result = json.loads(data)
+                        if result["status"] != "READY":
+                            raise ValueError("Atlas preflight: " + str(result["blocking_failures"]))
+                        typer.echo("Atlas host preflight OK (placeholder credentials)")
+                        continue
+                    if probe_agents and agent.live:
+                        from dataclasses import replace
+
+                        from .domain import Execution
+                        from .gateway import Ledger, Meter, serve
+
+                        cfg = exp.gateway.model_copy(update={"provider": "offline"})
+                        with serve(
+                            Meter(Ledger(cfg), agent, exp.model, exp.timeout_seconds)
+                        ) as meter:
+                            probe = replace(
+                                req,
+                                prompt="Reply only OK. Do not use tools or modify files.",
+                                base_url=meter.url,
+                                token=meter.key,
+                            )
+                            response = harbor.run(probe)
+                            if response.status != Execution.COMPLETED or not meter.returned:
+                                raise ValueError(
+                                    f"{agent.name}: offline routing failed. {response.note}"
+                                )
+                            typer.echo(
+                                f"{agent.name} {response.telemetry.version}: {meter.counts['model']} mock requests OK"
+                            )
+                        continue
                     harbor.run(req, dry_run=True)
                 except InfrastructureError as exc:
                     raise ValueError(f"{agent.name}: {exc}") from exc
                 typer.echo(f"{agent.name}: Harbor dry-run OK")
+        if probe_docker:
+            from .execution import probe_docker as probe
+
+            probe(exp)
+            typer.echo("Docker routing check OK")
         typer.echo("Local prerequisites OK. No model, API key or sandbox service tested.")
+
+
+@app.command()
+def combine(parts: list[Path], out: Path = Path("runs")):
+    """Check and merge all shards into one scored experiment."""
+    from .experiments import combine as merge
+
+    with errors():
+        target = merge(parts, out)
+        show(target, render(target))
+
+
+@app.command()
+def compare(
+    baseline: Path, candidate: Path, max_drop: float | None = typer.Option(None, min=0, max=1)
+):
+    """Show candidate minus baseline. Exit 1 for pass@1 drops above --max-drop."""
+    from .experiments import compare as diff
+
+    with errors():
+        delta = diff(baseline, candidate)
+        typer.echo(json.dumps(delta, indent=2))
+        if max_drop is not None and any(d["pass_at_1"] < -max_drop - 1e-12 for d in delta.values()):
+            raise typer.Exit(1)
+
+
+@app.command()
+def history(root: Path = Path("runs")):
+    """List experiment identities and score summaries."""
+    from .experiments import history as scan
+
+    with errors():
+        for row in scan(root):
+            result = row.pop("summary")
+            row["pass_at_1"] = (
+                {k: s["pass_at_1"] for k, s in result["agents"].items()} if result else None
+            )
+            typer.echo(json.dumps(row, ensure_ascii=False))
+
+
+@app.command()
+def dashboard(root: Path = Path("runs")):
+    """Create an offline interactive dashboard, with relative links to reports."""
+    from .dashboard import build
+
+    with errors():
+        typer.echo(build(root))
+
+
+@app.command("inspect-harbor")
+def inspect_harbor(source: Path, output: Path | None = None):
+    """Inspect a local Harbor job or trial. Preserve upstream rewards as external evidence."""
+    from .adapters.harbor import inspect_trials
+
+    with errors():
+        data = inspect_trials(source)
+        if output:
+            if output.exists():
+                raise ValueError("output already exists")
+            write_json(output, data)
+        else:
+            typer.echo(json.dumps(data, ensure_ascii=False, indent=2))
+
+
+@app.command()
+def catalog():
+    """List supported backends and bundled tasks without loading plugins."""
+    from importlib.metadata import entry_points
+
+    from .atlasbench import SIZES
+    from .tasks import ROOT
+
+    typer.echo(
+        json.dumps(
+            {
+                "builtins": [
+                    "reference",
+                    "partial",
+                    "noop",
+                    "atlas",
+                    "atlas-offline",
+                    "qwen",
+                    "kimi",
+                    "harbor-nop",
+                    "command",
+                    "http",
+                    "chat",
+                    "lab",
+                ],
+                "plugins": sorted(e.name for e in entry_points(group="atlaseval.backends")),
+                "tasks": sorted(p.parent.name for p in ROOT.glob("*/task.yaml")),
+                "suites": SIZES,
+            },
+            indent=2,
+        )
+    )

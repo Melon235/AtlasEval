@@ -4,6 +4,7 @@ import json
 from html import escape
 from pathlib import Path
 
+from .analysis import aggregate
 from .domain import Experiment, Grade, Slot
 from .metrics import summarize
 from .storage import read_json, write_json
@@ -36,9 +37,7 @@ a{color:#18617b}details a{padding:16px}
 """
 
 
-def render(root: Path, output: Path | None = None) -> dict:
-    output = output or root
-    manifest = read_json(root / "manifest.json")
+def calculate(manifest: dict, output: Path):
     exp = Experiment.model_validate(manifest["experiment"])
     grades = []
     for s in manifest["slots"]:
@@ -49,16 +48,32 @@ def render(root: Path, output: Path | None = None) -> dict:
             if g.receipt.slot != slot:
                 raise ValueError("trial identity mismatch")
             grades.append(g)
-    summary = summarize(exp, grades)
+    summary = aggregate(exp, manifest, grades, summarize(exp, grades))
+    return exp, grades, summary
+
+
+def render(root: Path, output: Path | None = None) -> dict:
+    output = output or root
+    manifest = read_json(root / "manifest.json")
+    exp, grades, summary = calculate(manifest, output)
     write_json(output / "summary.json", summary)
     k = exp.repetitions
     label = (
         "真实模型试跑 · 配置差异需复核"
-        if exp.agents[0].live
+        if exp.gateway and exp.gateway.provider == "openai"
+        else "合成模型与工具 · 模拟费用"
+        if exp.gateway
+        else "外部 Agent 试验 · 自报遥测"
+        if any(a.kind in {"command", "http"} for a in exp.agents)
         else "离线校准 / 接口验收 · 不代表模型能力"
     )
     note = f"{label} · {len(grades)} / {len(manifest['slots'])} 项已记录 · {len(summary['complete'])} 个完整配对问题"
     rule = "功能率和通过率仅统计完整配对组。通过、失败、未知含所有计划项。耗时含后端启动与清理。— 表示证据不足。"
+    if exp.gateway:
+        budget = summary["budget"]
+        note += f" · {exp.gateway.currency} 已知用量估算 {budget['known_cost']:.6f}"
+        if budget["unpriced"]:
+            note += f" · {budget['unpriced']} 项费用未知"
     if summary["excluded"]:
         note += " · 排除 " + ", ".join(summary["excluded"])
     title = exp.name
@@ -87,7 +102,13 @@ def render(root: Path, output: Path | None = None) -> dict:
     headers = ["配置", "通过 / 失败 / 未知", "功能率", "pass@1"]
     if k > 1:
         headers.extend([f"pass@{k}", f"pass^{k}"])
-    headers += ["越界", "干扰降幅", "中位 ms", "平均 Token", "USD / 成功"]
+    headers += [
+        "越界",
+        "干扰降幅",
+        "中位 ms",
+        "平均 Token",
+        (exp.gateway.currency if exp.gateway else "USD") + " 估算 / 成功",
+    ]
     rows = []
     for name, s in summary["agents"].items():
         row = [
@@ -103,12 +124,65 @@ def render(root: Path, output: Path | None = None) -> dict:
             pct(s["noise_drop"]),
             number(s["median_ms"]),
             number(s["mean_tokens"]),
-            "—" if s["cost_per_success"] is None else f"{s['cost_per_success']:.5f}",
+            "—" if s["estimated_per_success"] is None else f"{s['estimated_per_success']:.6f}",
         ]
         rows.append(row)
     table("配对结果", headers, rows)
     page.append(f"<p>{rule}</p>")
     lines.extend([rule, ""])
+    if any(s["behavior"] for _, s in summary["agents"].items()):
+        indicators = {
+            "tool_success": "工具成功",
+            "repeated_call": "重复调用",
+            "recovered_call": "重试恢复",
+            "context_utilization": "上下文峰值占比",
+            "cache_hit": "缓存命中",
+            "worker_completion": "子任务完成",
+            "fault_recovery": "故障后通过",
+        }
+
+        def estimate(row, key):
+            stat = row["behavior"].get(key)
+            return f"{pct(stat['mean'])} ({stat['n']})" if stat else "—"
+
+        table(
+            "行为指标与有效试次数",
+            ["配置", *indicators.values(), "P95 ms", "Token / 成功"],
+            [
+                [
+                    name,
+                    *(estimate(row, key) for key in indicators),
+                    number(row["p95_ms"]),
+                    number(row["tokens_per_success"]),
+                ]
+                for name, row in summary["agents"].items()
+            ],
+        )
+    table(
+        "失败线索",
+        ["配置", "观测标签及次数"],
+        [
+            [name, ", ".join(f"{k} × {v}" for k, v in row["diagnostics"].items()) or "—"]
+            for name, row in summary["agents"].items()
+        ],
+    )
+    if summary["curves"]:
+        table(
+            "预算曲线",
+            ["配置系列", "Token 上限与通过率", "归一化 AUC"],
+            [
+                [
+                    series,
+                    " · ".join(f"{x} → {pct(y)}" for x, y in data["points"]),
+                    pct(data["normalized_auc"]),
+                ]
+                for series, data in summary["curves"].items()
+            ],
+        )
+    if summary["pareto"]:
+        frontier = "通过率与单位成功成本的 Pareto 前沿　" + "、".join(summary["pareto"])
+        page.append(f"<p>{escape(frontier)}</p>")
+        lines.extend([frontier, ""])
     if summary["comparisons"]:
         table(
             "逐问题对照",
@@ -172,6 +246,12 @@ def render(root: Path, output: Path | None = None) -> dict:
         href = f"trials/{s.id}/grade.json"
         item = f"{s.id} · {s.task} / {s.agent} · #{s.repeat} · {r.execution} · {g.verdict}"
         lines.append(f"- [{item}]({href}) {md(g.reason)}")
+        extras = ""
+        for filename, link_label in (("analysis.json", "指标与诊断"), ("trace.jsonl", "事件轨迹")):
+            if (output / "trials" / s.id / filename).is_file():
+                extra = f"trials/{s.id}/{filename}"
+                extras += f'<a href="{extra}">{link_label}</a>'
+                lines[-1] += f" · [{link_label}]({extra})"
         detail = dict(
             checks=g.checks,
             changed=g.changed,
@@ -182,7 +262,7 @@ def render(root: Path, output: Path | None = None) -> dict:
 
         evidence = escape(json.dumps(detail, indent=2, ensure_ascii=False))
         page.append(
-            f'<details><summary class="{g.verdict}">{escape(item)}　{escape(g.reason)}</summary><a href="{href}">原始判分 JSON</a><pre>{evidence}</pre></details>'
+            f'<details><summary class="{g.verdict}">{escape(item)}　{escape(g.reason)}</summary><a href="{href}">原始判分 JSON</a>{extras}<pre>{evidence}</pre></details>'
         )
     page.append("</section></body></html>")
     (output / "report.md").write_text("\n".join(lines) + "\n")

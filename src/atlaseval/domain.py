@@ -3,7 +3,7 @@
 from enum import StrEnum
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, JsonValue, field_validator, model_validator
 
 Name = Annotated[str, Field(pattern=r"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,60}$")]
 
@@ -12,11 +12,128 @@ class Record(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True, allow_inf_nan=False)
 
 
+class Limits(Record):
+    requests: int | None = Field(None, gt=0)
+    tokens: int | None = Field(None, gt=0)
+    cost: float | None = Field(None, gt=0)
+
+
+class GatewayConfig(Record):
+    provider: Literal["offline", "openai"] = "offline"
+    key_env: str = Field(default="DEEPSEEK_API_KEY", pattern="^[A-Z_][A-Z_0-9]*$")
+    url_env: str = Field(default="DEEPSEEK_BASE_URL", pattern="^[A-Z_][A-Z_0-9]*$")
+    currency: Literal["CNY", "USD"] = "CNY"
+    input_per_million: float = Field(ge=0)
+    output_per_million: float = Field(ge=0)
+    cached_per_million: float | None = Field(None, ge=0)
+    max_output: int = Field(default=1024, gt=0)
+    temperature: float | None = Field(None, ge=0, le=2)
+    run_cost: float | None = Field(None, gt=0)
+    context_window: int = Field(1048576, gt=0)
+    bind: str = "127.0.0.1"
+    docker_host: str = Field(default="host.docker.internal", pattern="^[a-zA-Z0-9.-]+$")
+
+
+class Fault(Record):
+    target: Literal["model", "tool", "worker", "write"]
+    at: int = Field(default=1, gt=0)
+    effect: Literal["timeout", "rate_limit", "transient", "lost_ack", "deny"]
+
+    @model_validator(mode="after")
+    def valid_pair(self):
+        if self.effect == "lost_ack" and self.target != "write":
+            raise ValueError("lost_ack requires write")
+        return self
+
+
+def relative(name: str):
+    if (
+        not name.isprintable()
+        or "\\" in name
+        or ":" in name
+        or any(t in ("", ".", "..", ".git", "__pycache__") for t in name.split("/"))
+    ):
+        raise ValueError("expected a clean workspace-relative path")
+    return name
+
+
+class Assertion(Record):
+    path: str = "answer.txt"
+    op: Literal["equal", "contains", "json", "subset", "sha256", "exists", "number"] = "equal"
+    expected: JsonValue = None
+    tolerance: float = Field(0, ge=0)
+
+    @field_validator("path")
+    @classmethod
+    def safe(cls, value):
+        return relative(value)
+
+
+class Case(Record):
+    prompt: str = Field(min_length=1)
+    inputs: dict[str, str] = Field(default_factory=dict)
+    assertions: dict[Name, Assertion] = Field(min_length=1)
+    category: Name = "custom"
+    difficulty: Literal["easy", "medium", "hard"] = "medium"
+    required_evidence: list[Name] = Field(default_factory=list)
+
+    @field_validator("inputs")
+    @classmethod
+    def safe(cls, value):
+        for name in value:
+            relative(name)
+        return value
+
+
 class Agent(Record):
     name: Name
-    kind: Literal[
-        "reference", "noop", "partial", "atlas-offline", "atlas", "qwen", "kimi", "harbor-nop"
-    ]
+    kind: Name
+    command: list[str] = Field(default_factory=list)
+    endpoint_env: str | None = Field(None, pattern="^[A-Z_][A-Z_0-9]*$")
+    options: dict[str, JsonValue] = Field(default_factory=dict)
+    limits: Limits = Limits()
+    faults: list[Fault] = Field(default_factory=list)
+    series: Name | None = None
+
+    @model_validator(mode="after")
+    def contract(self):
+        if bool(self.command) != (self.kind == "command"):
+            raise ValueError("command backend requires argv")
+        if bool(self.endpoint_env) != (self.kind == "http"):
+            raise ValueError("http backend requires endpoint_env")
+        if self.kind in ("fixture", "harbor"):
+            raise ValueError("use a named adapter, not an internal backend")
+        if self.kind == "atlas":
+            workers = self.options.get("workers", 2)
+            if set(self.options) - {"workers"} or type(workers) is not int or not 1 <= workers <= 4:
+                raise ValueError("Atlas supports workers from 1 to 4")
+            if self.options and self.mode != "main_dynamic":
+                raise ValueError("workers requires main_dynamic")
+        if (
+            self.kind
+            in {
+                "atlas-offline",
+                "qwen",
+                "kimi",
+                "chat",
+                "noop",
+                "reference",
+                "partial",
+                "harbor-nop",
+            }
+            and self.options
+        ):
+            raise ValueError("unsupported adapter options")
+        if self.kind == "lab":
+            if (
+                set(self.options) - {"dedupe", "redundant", "retries"}
+                or any(type(v) is not bool for k, v in self.options.items() if k != "retries")
+                or type(self.options.get("retries", 1)) is not int
+                or not 0 <= self.options.get("retries", 1) <= 10
+            ):
+                raise ValueError("invalid lab options")
+        return self
+
     mode: Literal["main_direct", "main_dynamic"] = "main_direct"
     version: str | None = Field(default=None, pattern=r"^[a-zA-Z0-9._-]+$")
 
@@ -28,7 +145,11 @@ class Agent(Record):
     def backend(self) -> str:
         if self.kind in {"qwen", "kimi", "harbor-nop"}:
             return "harbor"
-        return "atlas" if self.kind.startswith("atlas") else "fixture"
+        if self.kind in {"atlas", "atlas-offline"}:
+            return "atlas"
+        if self.kind in {"reference", "partial", "noop"}:
+            return "fixture"
+        return self.kind
 
 
 class Experiment(Record):
@@ -36,6 +157,9 @@ class Experiment(Record):
     agents: list[Agent] = Field(min_length=1)
     tasks: list[Name] = Field(min_length=1)
     repetitions: int = Field(ge=1, le=100, default=1)
+    cases: dict[Name, Case] = Field(default_factory=dict)
+    gateway: GatewayConfig | None = None
+    jobs: int = Field(1, ge=1, le=32)
     seed: int = 42
     timeout_seconds: int = Field(ge=1, le=850, default=120)
     verifier: Literal["trusted", "docker"] = "docker"
@@ -47,15 +171,53 @@ class Experiment(Record):
             self.agents
         ):
             raise ValueError("duplicate task or agent name")
-        if any(a.backend == "harbor" or a.live for a in self.agents) and self.verifier != "docker":
+        if set(self.cases) - set(self.tasks):
+            raise ValueError("unused case")
+        if (
+            any(
+                a.backend not in {"fixture", "lab"} and a.kind != "atlas-offline"
+                for a in self.agents
+            )
+            and self.verifier != "docker"
+            and set(self.tasks) != set(self.cases)
+        ):
             raise ValueError("external submissions require Docker verification")
+        if self.gateway:
+            if not self.model:
+                raise ValueError("gateway needs a model")
+            if self.gateway.provider == "openai":
+                if (
+                    not self.gateway.run_cost
+                    or not self.gateway.input_per_million
+                    or not self.gateway.output_per_million
+                ):
+                    raise ValueError("real gateway requires prices and a run_cost cap")
+            if any(a.live for a in self.agents) and self.gateway.provider != "openai":
+                raise ValueError("live CLI requires openai provider")
         if any(a.live for a in self.agents):
-            if not all(a.live for a in self.agents) or self.model != "deepseek-chat":
-                raise ValueError("live runs require deepseek-chat and no calibration agents")
-        elif self.model:
+            if (
+                any(
+                    a.backend == "fixture" or a.kind in {"atlas-offline", "lab", "harbor-nop"}
+                    for a in self.agents
+                )
+                or not self.gateway
+                or not self.model
+            ):
+                raise ValueError("live runs require a model, gateway and no calibration agents")
+        elif self.model and not self.gateway:
             raise ValueError("model is only valid in a live run")
         for a in self.agents:
-            if a.version and a.kind not in ("qwen", "kimi"):
+            if (a.kind in {"chat", "lab"} or a.limits != Limits() or a.faults) and not self.gateway:
+                raise ValueError("metered agents require gateway")
+            if self.gateway and a.kind in {
+                "noop",
+                "partial",
+                "reference",
+                "harbor-nop",
+                "atlas-offline",
+            }:
+                raise ValueError("unmetered calibration controls cannot use a gateway")
+            if a.version and a.kind not in {"qwen", "kimi"}:
                 raise ValueError("version overrides are only available for Qwen and Kimi")
             if a.backend != "atlas" and a.mode != "main_direct":
                 raise ValueError("main_dynamic is specific to Atlas")
@@ -72,6 +234,10 @@ class Task(Record):
     variant: Name = "clean"
     prompt: str
     allowed: list[str]
+    category: Name = "coding"
+    difficulty: str = "medium"
+    required_evidence: list[str] = Field(default_factory=list)
+    assertions: dict[str, Assertion] = Field(default_factory=dict)
     checks: list[Name] = Field(min_length=1)
     input_digest: str
     checker_digest: str
@@ -117,6 +283,22 @@ class Telemetry(Record):
     tools: list[str] | None = None
 
 
+class Span(Record):
+    kind: Literal["model", "tool", "worker", "write", "context", "budget", "agent", "verifier"]
+    name: str = Field(max_length=140)
+    span_id: str = ""
+    parent: str | None = None
+    source: str = "adapter"
+    time_ms: int | None = Field(None, ge=0)
+    duration_ms: int | None = Field(None, ge=0)
+    status: Literal["ok", "error", "denied", "invalid", "unknown", "fault", "retry"] = "unknown"
+    signature: str | None = None
+    evidence: list[str] = Field(default_factory=list)
+    sent: int | None = Field(None, ge=0)
+    received: int | None = Field(None, ge=0)
+    cached: int | None = Field(None, ge=0)
+
+
 class Receipt(Record):
     slot: Slot
     execution: Execution
@@ -125,6 +307,8 @@ class Receipt(Record):
     telemetry: Telemetry = Telemetry()
     input_digest: str
     files: dict[str, str] | None = None
+    trace: list[Span] = Field(default_factory=list)
+    service: dict[str, JsonValue] = Field(default_factory=dict)
 
 
 class Grade(Record):

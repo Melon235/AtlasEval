@@ -1,0 +1,12 @@
+sales:
+  prompt: Compute the total and count of the values in values.json as JSON.
+  inputs:
+    values.json: "[12, -5, 0, 5]"
+  assertions:
+    output: {op: json, expected: {total: 12, count: 4}}
+empty:
+  prompt: Return at least the total of values.json as a JSON object.
+  inputs:
+    values.json: "[]"
+  assertions:
+    output: {op: subset, expected: {total: 0}}

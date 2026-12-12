@@ -1,10 +1,10 @@
 # AtlasEval
 
-评测软件工程 Agent 交付了什么，核对运行时留下的证据。
+AtlasEval 是面向完整 Agent 的评测框架。提供任务、工作区和受控服务，记录 Agent 的模型调用、工具操作与委派，独立验证最终产物和可观测副作用。可以比较多个 Agent，也可以对同一个 Agent 的版本、并发度和重试策略做回归测试。
 
-AtlasEval 用同一组题面、初始文件和行为测试评估不同执行后端。它还可以单独分析 AtlasRuntime 的委派、上下文交付和工具调用。首版包含三个开发问题、一个干扰变体和一个独立的 Atlas 接口测试。适合接入验证与回归开发，样本规模不足以对产品排名。
+**0.2.0** 支持 AtlasRuntime、Qwen Code、Kimi Code、外部命令、HTTP 服务和 Python 插件。Harbor 负责部分 Agent 的执行环境，AtlasEval 负责实验设计、证据、判分和统计。
 
-[设计草案](docs/design.md) · [框架调研与源码索引](docs/research.md) · [实验协议](docs/protocol.md) · [接入与扩展](docs/integration.md) · [第三方来源](THIRD_PARTY.md)
+[使用指南](docs/guide.md) · [设计草案](docs/design.md) · [框架调研与源码索引](docs/research.md) · [实验协议](docs/protocol.md) · [接入与扩展](docs/integration.md) · [第三方来源](THIRD_PARTY.md)
 
 ## 先运行一个无需密钥的实验
 
@@ -12,11 +12,15 @@ AtlasEval 用同一组题面、初始文件和行为测试评估不同执行后�
 
 ```bash
 uv sync --locked
-uv run atlaseval plan configs/calibration.yaml
+uv run atlaseval catalog
 uv run atlaseval run configs/calibration.yaml
+uv run atlaseval run configs/reliability.yaml
+uv run atlaseval dashboard
 ```
 
-打开终端打印的 `runs/<实验目录>/report.html`。点开一条试次查看改动文件、失败条件和遥测。报告旁边还有 `report.md`、`summary.json` 与可回溯至每次尝试的单独文件。
+打开 `runs/index.html` 可切换实验并筛选失败线索。单独查看某组时，打开终端打印的 `runs/<实验目录>/report.html`。点开一条试次查看改动文件、失败条件和遥测。报告旁边还有 `report.md`、`summary.json` 与可回溯至每次尝试的单独文件。
+
+下表是 calibration 的验收标准。
 
 | 校准组 | 预期结果 | 检验意图 |
 | --- | --- | --- |
@@ -31,12 +35,16 @@ uv run atlaseval report runs/<实验目录>
 uv run atlaseval regrade runs/<实验目录> --trust-local
 ```
 
-`--trust-local` 会在本机执行候选代码，仅适用于自己生成且未被修改的离线校准记录。外部 Agent 必须使用 Docker 判题。省略该参数时，重评默认在无网络容器内运行。每次重评写入新的 `regrades/<ID>/`，不会再请求 Agent 或改写原判。
+`--trust-local` 会在本机执行候选代码，仅适用于自己生成且未被修改的离线校准记录。外部 Agent 的可执行代码必须使用 Docker 判题。自定义数据断言由评测端读取文件。省略该参数时，重评默认在无网络容器内运行。每次重评写入新的 `regrades/<ID>/`，不会再请求 Agent 或改写原判。
 
 ## 实验入口
 
 | 配置 | 用途 | 前置条件 |
 | --- | --- | --- |
+| [bench](configs/bench.yaml) | 70 个编码、上下文、分片汇总与多步状态题，参考实现与空提交对照 | Python |
+| [reliability](configs/reliability.yaml) | 15 道工具题和 15 道故障题，检验重试和重复写入 | 本机回环端口 |
+| [curves](configs/curves.yaml) | 4 档 Token 预算与 2 种重试策略，输出归一化 AUC 和 Pareto 前沿 | 本机回环端口 |
+| [portable](configs/portable.yaml) | 通过 JSON 协议运行独立程序，使用自定义断言 | 阅读配置后加 `--allow-command` |
 | [calibration](configs/calibration.yaml) | 校准判题、统计与报告 | 只需 Python 环境 |
 | [atlas-smoke](configs/atlas-smoke.yaml) | 实际调用 Atlas CLI 的 Direct 和 Dynamic 两种模式，验证写入与交接 | 已安装 AtlasRuntime，含持久化依赖，使用确定性脚本 |
 | [harbor-smoke](configs/harbor-smoke.yaml) | Harbor 空操作与参考解共用 Docker 判题器 | Harbor 0.28.0、Docker，可拉取镜像 |
@@ -46,26 +54,25 @@ uv run atlaseval regrade runs/<实验目录> --trust-local
 ```bash
 uv run atlaseval run configs/atlas-smoke.yaml
 uv run atlaseval run configs/harbor-smoke.yaml
-uv run atlaseval check-backends configs/pilot.yaml
+uv run atlaseval check-backends configs/pilot.yaml --probe-docker
 ```
 
-`check-backends` 检查命令是否存在，并用占位密钥调用 Harbor 的 `--dry-run`。它不会验证账号、模型可用性或沙箱服务。真实执行还需要显式 `--live` 和环境变量，可能产生费用，详见[接入说明](docs/integration.md)。
+`check-backends` 检查命令是否存在，并用占位密钥调用 Harbor 的 `--dry-run`。它不会验证账号、模型可用性或沙箱服务。增加 `--probe-agents` 可在容器中运行两款实际 CLI 连接模拟模型。真实执行还需要显式 `--live` 和环境变量，可能产生费用，详见[接入说明](docs/integration.md)。
+
+[三方试跑配置](configs/pilot.yaml) 计划对同一组 3 道开发题执行 9 次尝试，使用 `deepseek-flash`，单次实验总预算为 90 元。每个试次上限 600 秒、40 次请求和 10 万 Token。计费依赖配置价格及供应商回执，运行前请核对[预算规则](docs/guide.md#预算与故障)。模板中的实验互不共享余额。
 
 ## 如何解读报告
 
 - **功能与合规分开。** 从原始输入重建工作区，只应用允许的候选改动，再运行独立的行为检查。交付物中额外修改受保护文件会导致最终失败。即便 Agent 自报成功，也必须实际提供通过检查的文件。
 - **按问题配对。** 每个配置、每个变体都取得 k 个有效观测才纳入该问题。先在变体内统计，再对同一问题的变体等权平均，最后在问题间取平均。pass@1 是单次成功率，pass@k 是至少一次成功的比例，pass^k 是全部 k 次成功的比例。干扰降幅为干净版减干扰版。
 - **保留未知。** Agent 超时和已知执行失败计失败。环境、判题器和证据异常记未知，未记录项也计入未知。完整配对之外的排除原因可从试次与事件文件查阅。报告中未知用量和费用不会显示成 0。
-- **区分计时范围。** 耗时为执行后端调用的墙钟时间，包含其启动开销，判题时间另计于事件时间戳。Harbor 的 agent 超时由其引擎控制，Atlas CLI 的超时覆盖整个进程。两者的时限和工具权限尚未严格对齐。
+- **区分计时范围。** 耗时为执行后端调用的墙钟时间，包含其启动开销，判题时间另计于事件时间戳。计量试跑的外层时限覆盖启动和执行。不同后端的依赖预装、权限和工作区隔离仍有差异。
 - **证据决定结论。** 文件差异只说明最终交付范围。当前不检测已回滚的临时改动，不推断未经记录的上下文送达。公开题目和判题代码用于开发，不能视为未泄露的留出集。
 
 ## 开发
 
 ```bash
-uv run ruff check .
-uv run ruff format --check .
-uv run pytest -q
-uv build
+bash scripts/ci.sh
 ```
 
 代码位于 [src/atlaseval](src/atlaseval)。运行清单、工作区、判分与报告默认保留在本地 `runs/`，可能包含敏感内容。提交或分享前请检查并脱敏。

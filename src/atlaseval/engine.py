@@ -8,18 +8,30 @@ import subprocess
 import tempfile
 import time
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from functools import partial
 from importlib.metadata import version
 from pathlib import Path
 
 from . import grading, tasks
-from .adapters import atlas, fixture, harbor
+from .adapters import atlas, fixture, generic, harbor
 from .domain import Agent, Execution, Experiment, Receipt, Slot, Task
+from .execution import authorize, dispatch, normalize
+from .gateway import Ledger
 from .ports import Backend, InfrastructureError, InvalidSubmission, Request, Response
 from .storage import fingerprint, read_json, snapshot, write_json
+from .trace import analyze
 
-BACKENDS: dict[str, Backend] = {"fixture": fixture.run, "atlas": atlas.run, "harbor": harbor.run}
+BACKENDS: dict[str, Backend] = {
+    "fixture": fixture.run,
+    "atlas": atlas.run,
+    "harbor": harbor.run,
+    "command": generic.external,
+    "http": generic.external,
+    "chat": generic.external,
+    "lab": generic.lab,
+}
 VERIFIERS = {
     name: partial(grading.verify, docker=name == "docker") for name in ("trusted", "docker")
 }
@@ -52,18 +64,37 @@ def event(root: Path, phase: str, slot: Slot, **fields):
 
 
 def attempt(
-    slot: Slot, exp: Experiment, task: Task, agent: Agent, seed: Path, dest: Path
+    slot: Slot,
+    exp: Experiment,
+    task: Task,
+    agent: Agent,
+    seed: Path,
+    dest: Path,
+    ledger=None,
+    backends=None,
 ) -> Receipt:
     files = None
+    service = {}
+    req = None
     with tempfile.TemporaryDirectory(prefix="atlaseval-") as tmp:
         scratch = Path(tmp)
         work = scratch / "input" / "workspace"
         start = time.monotonic()
         try:
             snapshot(seed, work)
-            req = Request(agent, task.prompt, work, scratch, exp.timeout_seconds, exp.model)
+            req = Request(
+                agent,
+                task.prompt,
+                work,
+                scratch,
+                exp.timeout_seconds,
+                exp.model,
+                task.id,
+                new_paths=tuple(n for n in task.allowed if not (work / n).exists()),
+                key_env=exp.gateway.key_env if exp.gateway else "DEEPSEEK_API_KEY",
+            )
             start = time.monotonic()
-            response = BACKENDS[agent.backend](req)
+            response, service = dispatch(req, (backends or BACKENDS)[agent.backend], ledger)
             seconds = time.monotonic() - start
             if response.status == Execution.COMPLETED:
                 if response.workspace is None:
@@ -93,6 +124,8 @@ def attempt(
             execution=response.status,
             note=response.note,
             files=files,
+            service=service,
+            trace=normalize(slot, req, response, round(seconds * 1000)) if req else [],
             duration_ms=round(seconds * 1000),
             telemetry=response.telemetry,
             input_digest=task.input_digest,
@@ -103,23 +136,54 @@ def new_id() -> str:
     return datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ-") + uuid.uuid4().hex[:8]
 
 
-def execute(exp: Experiment, out: Path, *, live: bool = False) -> Path:
-    if any(a.live for a in exp.agents) and not (live and os.environ.get("DEEPSEEK_API_KEY")):
-        raise ValueError("live requires --live and DEEPSEEK_API_KEY")
+def execute(
+    exp: Experiment,
+    out: Path,
+    *,
+    live: bool = False,
+    allow_command: bool = False,
+    shard: tuple[int, int] = (1, 1),
+) -> Path:
+    backends = BACKENDS.copy()
+    authorize(exp, live, allow_command, backends)
+    index, count = shard
+    if not 1 <= index <= count <= len(plan(exp)):
+        raise ValueError("shard must be I/N with 1 <= I <= N <= plan size")
+    if count > 1 and exp.gateway and exp.gateway.run_cost:
+        raise ValueError("a run_cost cap requires one ledger; use --jobs within one run")
+    if exp.gateway and exp.gateway.provider == "openai":
+        from .execution import probe_docker
+
+        probe_docker(exp)
+    ledger = Ledger(exp.gateway) if exp.gateway else None
     root = out.resolve() / f"{exp.name}-{new_id()}"
     root.mkdir(parents=True, mode=0o700)
     slots = plan(exp)
     agents = {a.name: a for a in exp.agents}
     seeds = {t: root / "inputs" / t for t in exp.tasks}
-    suite = {t: tasks.prepare(t, seeds[t]) for t in exp.tasks}
+    suite = {t: tasks.prepare(t, seeds[t], exp.cases) for t in exp.tasks}
     manifest = {
-        "schema": 1,
+        "schema": 2,
+        "client_image": os.environ.get("ATLAS_EVAL_CLIENT_IMAGE")
+        if any(a.kind in {"qwen", "kimi"} for a in exp.agents)
+        else None,
+        "shard": list(shard),
+        "matrix_digest": fingerprint([exp.model_dump(), [t.model_dump() for t in suite.values()]]),
+        "engine_digest": fingerprint(
+            {
+                str(p.relative_to(Path(__file__).parent)): fingerprint(p.read_text())
+                for p in Path(__file__).parent.rglob("*.py")
+            }
+        ),
         "atlaseval_version": version("atlaseval"),
         "python_version": platform.python_version(),
         "provider_url_digest": fingerprint(
-            os.environ.get("DEEPSEEK_BASE_URL", "https://api.deepseek.com")
+            os.environ.get(
+                exp.gateway.url_env if exp.gateway else "DEEPSEEK_BASE_URL",
+                "https://api.deepseek.com",
+            )
         )
-        if exp.agents[0].live
+        if exp.gateway and exp.gateway.provider == "openai"
         else None,
         "created": datetime.now(UTC).isoformat(),
         "experiment": exp.model_dump(),
@@ -128,19 +192,46 @@ def execute(exp: Experiment, out: Path, *, live: bool = False) -> Path:
         "verifier_image": grading.IMAGE if exp.verifier == "docker" else None,
     }
     write_json(root / "manifest.json", manifest)
-    for slot in slots:
+
+    def run_slot(slot):
         task, agent, seed = suite[slot.task], agents[slot.agent], seeds[slot.task]
         dest = root / "trials" / slot.id
         event(root, "started", slot)
-        receipt = attempt(slot, exp, task, agent, seed, dest)
+        receipt = attempt(slot, exp, task, agent, seed, dest, ledger, backends)
         write_json(dest / "receipt.json", receipt)
         event(root, "executed", slot, status=receipt.execution)
         grade = grading.score(
             task, agent, receipt, seed, dest / "submission", VERIFIERS[exp.verifier]
         )
         write_json(dest / "grade.json", grade)
+        persist_analysis(dest, grade, task, exp)
         event(root, "scored", slot, verdict=grade.verdict)
+
+    selected = slots[index - 1 :: count]
+    with ThreadPoolExecutor(max_workers=exp.jobs) as pool:
+        list(pool.map(run_slot, selected))
+    if ledger:
+        write_json(
+            root / "budget.json",
+            {
+                "spent_estimate": ledger.spent,
+                "currency": ledger.config.currency,
+                "unsettled": ledger.held,
+                "uncertain": ledger.uncertain,
+                "limit": ledger.config.run_cost,
+            },
+        )
     return root
+
+
+def persist_analysis(dest, grade, task, exp):
+    write_json(
+        dest / "analysis.json",
+        analyze(grade, task, exp.gateway.context_window if exp.gateway else None),
+    )
+    spans = [*grade.receipt.trace]
+    trace = [{"trace_id": grade.receipt.slot.id, **s.model_dump(exclude_none=True)} for s in spans]
+    (dest / "trace.jsonl").write_text("".join(json.dumps(row) + "\n" for row in trace))
 
 
 def regrade(root: Path, *, trust_local: bool = False) -> Path:
@@ -157,7 +248,7 @@ def regrade(root: Path, *, trust_local: bool = False) -> Path:
         output / "revision.json", {"verifier": mode, "manifest_digest": fingerprint(manifest)}
     )
     with tempfile.TemporaryDirectory() as tmp:
-        suite = {t: tasks.prepare(t, Path(tmp) / t) for t in exp.tasks}
+        suite = {t: tasks.prepare(t, Path(tmp) / t, exp.cases) for t in exp.tasks}
         for item in manifest["slots"]:
             slot = Slot.model_validate(item)
             path = root / "trials" / slot.id
@@ -180,4 +271,5 @@ def regrade(root: Path, *, trust_local: bool = False) -> Path:
                 VERIFIERS[mode],
             )
             write_json(output / "trials" / slot.id / "grade.json", grade)
+            persist_analysis(output / "trials" / slot.id, grade, task, exp)
     return output

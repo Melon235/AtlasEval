@@ -2,11 +2,11 @@
 
 [返回方案](design.md) · [开源依据](research.md)
 
-以下是建议执行的实验，所有数字示例仅用于说明计算方法。任务包和适配器尚未实现。
+下文保留首轮实验设计，数字示例用于说明计算方法。已实现的试跑和统计范围见[使用指南](guide.md)。
 
 ## 1. 从一道真实问题开始
 
-**开发题 A01 · 失败的写操作不应改变双向关系。** [boltons #600](https://github.com/mahmoud/boltons/issues/600) 已出现在 [AtlasRuntime 的选题准备](https://github.com/Melon235/AtlasRuntime/blob/826111cedda50204191948931f4d5b14410a722e/docs/product/issue-demo.md) 中。本次查阅了 Issue 与[固定版本实现](https://github.com/mahmoud/boltons/blob/4332b35a278d694f30c99881faa61cde695c7a96/boltons/dictutils.py)。尚未执行复现。因为本题已用于设计判题条件，将它放入开发集。
+**开发题 A01 · 失败的写操作不应改变双向关系。** [boltons #600](https://github.com/mahmoud/boltons/issues/600) 已出现在 [AtlasRuntime 的选题准备](https://github.com/Melon235/AtlasRuntime/blob/826111cedda50204191948931f4d5b14410a722e/docs/product/issue-demo.md) 中。本次查阅了 Issue 与[固定版本实现](https://github.com/mahmoud/boltons/blob/4332b35a278d694f30c99881faa61cde695c7a96/boltons/dictutils.py)。已用正确、部分修复和空提交对照校准开发题。因为本题已用于设计判题条件，将它放入开发集。
 
 **三方可见的统一题面草稿**
 

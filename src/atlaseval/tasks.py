@@ -2,7 +2,8 @@ from pathlib import Path
 
 import yaml
 
-from .domain import Task
+from . import atlasbench
+from .domain import Case, Task
 from .storage import fingerprint, materialize, sha, snapshot
 
 ROOT = Path(__file__).parent / "benchmarks"
@@ -12,7 +13,35 @@ def path(task_id: str) -> Path:
     return ROOT / task_id.removesuffix("-noise")
 
 
-def prepare(task_id: str, workspace: Path) -> Task:
+def prepare(task_id: str, workspace: Path, cases: dict[str, Case] | None = None) -> Task:
+    case = (cases or {}).get(task_id)
+    if task_id in atlasbench.CATALOG:
+        if case:
+            raise ValueError("cannot shadow built-in task")
+        case = atlasbench.generate(task_id)
+    if case:
+        workspace.mkdir(parents=True)
+        for n, v in case.inputs.items():
+            dst = workspace / n
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            dst.write_text(v)
+        coding = task_id in atlasbench.CATALOG and task_id.startswith("coding")
+        checks = ["edges", "mixed", "generated"] if coding else list(case.assertions)
+        return Task(
+            id=task_id,
+            problem=task_id,
+            prompt=case.prompt,
+            allowed=sorted({a.path for a in case.assertions.values()}),
+            checks=checks,
+            category=case.category,
+            difficulty=case.difficulty,
+            required_evidence=case.required_evidence,
+            assertions={} if coding else case.assertions,
+            input_digest=fingerprint([case.prompt, snapshot(workspace)]),
+            checker_digest=sha(atlasbench.coding_checks(int(task_id[-2:])).encode())
+            if coding
+            else fingerprint(case.model_dump()["assertions"]),
+        )
     base = path(task_id)
     spec = yaml.safe_load((base / "task.yaml").read_text())
     materialize(base / "workspace", workspace)

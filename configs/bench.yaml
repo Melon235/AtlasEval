@@ -1,0 +1,7 @@
+name: bench
+tasks: ["@coding", "@context", "@delegation", "@long"]
+agents:
+  - {name: reference, kind: reference}
+  - {name: noop, kind: noop}
+jobs: 4
+verifier: trusted

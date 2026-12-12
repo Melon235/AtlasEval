@@ -9,7 +9,7 @@ import tempfile
 import uuid
 from pathlib import Path
 
-from . import tasks
+from . import atlasbench, tasks
 from .adapters.process import invoke
 from .domain import Agent, Execution, Grade, Receipt, Task, Verdict
 from .ports import InfrastructureError, InvalidSubmission, Verifier
@@ -98,11 +98,46 @@ def verify(work: Path, checker: Path, *, docker: bool) -> dict[str, bool]:
     return checks
 
 
+def compare(value, expected, partial=False):
+    if type(value) is not type(expected):
+        return False
+    if isinstance(value, dict):
+        return (partial or len(value) == len(expected)) and all(
+            k in value and compare(value[k], v, partial) for k, v in expected.items()
+        )
+    if isinstance(value, list):
+        return len(value) == len(expected) and all(
+            compare(a, b, partial) for a, b in zip(value, expected, strict=True)
+        )
+    return value == expected
+
+
+def assertion(work, rule):
+    p = work / rule.path
+    if not p.is_file():
+        return False
+    if rule.op == "exists":
+        return True
+    if rule.op == "sha256":
+        return sha(p.read_bytes()) == rule.expected
+    try:
+        content = p.read_text().strip()
+        if rule.op == "contains":
+            return str(rule.expected) in content
+        if rule.op == "equal":
+            return content == str(rule.expected)
+        if rule.op == "number":
+            return abs(float(content) - float(rule.expected)) <= rule.tolerance
+        return compare(json.loads(content), rule.expected, rule.op == "subset")
+    except (ValueError, TypeError, RecursionError):
+        return False
+
+
 def score(
     task: Task, agent: Agent, receipt: Receipt, seed: Path, submission: Path, verifier: Verifier
 ) -> Grade:
     checker = tasks.path(task.id) / "check.py"
-    meta = {"receipt": receipt, "checker_digest": sha(checker.read_bytes())}
+    meta = {"receipt": receipt, "checker_digest": task.checker_digest}
 
     def finish(verdict: Verdict, reason: str, functional: Verdict = Verdict.UNKNOWN):
         return Grade(**meta, verdict=verdict, functional=functional, reason=reason)
@@ -127,9 +162,19 @@ def score(
                     dest.write_bytes((submission / name).read_bytes())
                 elif name in before:
                     dest.unlink()
-            checks = verifier(restored, checker)
+            if task.assertions:
+                checks = {k: assertion(restored, r) for k, r in task.assertions.items()}
+            else:
+                if task.id in atlasbench.CATALOG:
+                    checker = Path(tmp) / "check.py"
+                    checker.write_text(atlasbench.coding_checks(atlasbench.CATALOG[task.id][1]))
+                if sha(checker.read_bytes()) != task.checker_digest:
+                    raise InfrastructureError("checker changed during execution")
+                checks = verifier(restored, checker)
         if set(checks) != set(task.checks):
             raise InfrastructureError("missing or extra required checks")
+        if task.id in atlasbench.CATALOG and task.category in ("tools", "reliability"):
+            checks.update(atlasbench.service_checks(task.id, receipt.service))
         if task.id == "S01":
             direct = agent.mode == "main_direct"
             expected = (

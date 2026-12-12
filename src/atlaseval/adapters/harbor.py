@@ -1,6 +1,7 @@
 """One Harbor trial per AtlasEval slot. Harbor owns only execution and artifacts."""
 
 import os
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -20,8 +21,15 @@ def build_task(req: Request) -> Path:
     env.mkdir(parents=True)
     shutil.copytree(req.workspace, env / "seed")
     seed_digest = fingerprint(snapshot(req.workspace))
+    base = (
+        os.environ.get("ATLAS_EVAL_CLIENT_IMAGE", "python:3.12-slim")
+        if req.agent.live
+        else "python:3.12-slim"
+    )
+    if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9./:@_-]*", base):
+        raise InfrastructureError("invalid client image")
     (env / "Dockerfile").write_text(
-        f"FROM python:3.12-slim\n# seed={seed_digest}\nWORKDIR /app\nCOPY seed/ /app/\n"
+        f"FROM {base}\n# seed={seed_digest}\nWORKDIR /app\nCOPY seed/ /app/\n"
     )
     (task / "instruction.md").write_text(req.prompt)
     (task / "task.toml").write_text(f"""schema_version = "1.4"
@@ -87,6 +95,11 @@ def run(req: Request, *, dry_run: bool = False) -> Response:
         "--quiet",
     ]
     env = {**os.environ, "HARBOR_DISABLE_TELEMETRY": "1", "LITELLM_LOCAL_MODEL_COST_MAP": "True"}
+    if req.base_url or not req.agent.live:
+        env.pop(req.key_env, None)
+    env.pop("OPEN_SANDBOX_API_KEY", None)
+    if req.base_url:
+        env.update(DEEPSEEK_BASE_URL=req.base_url, DEEPSEEK_API_KEY=req.token)
     if dry_run:
         args.append("--dry-run")
         env["DEEPSEEK_API_KEY"] = "placeholder"
@@ -108,12 +121,19 @@ def run(req: Request, *, dry_run: bool = False) -> Response:
                 "use a provider base URL without credentials or query parameters"
             )
         args.extend(["--model", f"deepseek/{req.model}", "--base-url", url])
+        if req.base_url:
+            for name in ("NO_PROXY", "no_proxy"):
+                args.extend(["--agent-env", f"{name}={endpoint.hostname},localhost,127.0.0.1"])
+        if os.environ.get("ATLAS_EVAL_CLIENT_IMAGE"):
+            args.extend(["--agent-kwarg", "skip_install=true"])
         if req.agent.version:
             args.extend(["--agent-kwarg", "version=" + req.agent.version])
     # Harbor enforces the agent limit; its container setup has a separate watchdog.
     try:
-        code, _ = invoke(args, req.scratch, req.timeout + 600, env)
+        code, _ = invoke(args, req.scratch, req.timeout if req.base_url else req.timeout + 600, env)
     except subprocess.TimeoutExpired as exc:
+        if req.base_url:
+            raise
         raise InfrastructureError("Harbor job watchdog expired") from exc
     if dry_run:
         if code:
@@ -125,6 +145,9 @@ def run(req: Request, *, dry_run: bool = False) -> Response:
     trial = results[0].parent
     data = read_json(results[0])
     info = project(data, trial / "agent" / "trajectory.json")
+    from ..trace import atif_spans
+
+    req.spans.extend(atif_spans(trial / "agent" / "trajectory.json"))
     error = (data.get("exception_info") or {}).get("exception_type")
     if error == "AgentTimeoutError":
         return Response(None, Execution.TIMEOUT, info, "Harbor agent timeout")
@@ -134,9 +157,55 @@ def run(req: Request, *, dry_run: bool = False) -> Response:
         )
     if data["agent_info"]["name"] != agent:
         raise InfrastructureError("unexpected Harbor agent")
+    if req.agent.version and info.version != req.agent.version:
+        raise InfrastructureError("Harbor CLI version mismatch")
     if req.agent.live and info.model not in (req.model, f"deepseek/{req.model}"):
         raise InfrastructureError("unexpected Harbor model")
     output = trial / "artifacts" / "app"
     if not output.is_dir():
         raise InfrastructureError("Harbor did not collect /app")
     return Response(output, telemetry=info)
+
+
+def inspect_trials(source: Path):
+    """Project official verifier rewards separately from AtlasEval's grades."""
+    from math import isfinite
+
+    from ..trace import atif_spans
+
+    items = []
+    if source.is_file():
+        files = [source]
+    elif (source / "agent").is_dir():
+        files = [source / "result.json"]
+    else:
+        files = sorted(source.glob("*/result.json"))
+    for path in files:
+        if not path.is_file() or path.is_symlink():
+            continue
+        result = read_json(path)
+        if "agent_info" not in result or "task_name" not in result:
+            continue
+        trace = path.parent / "agent" / "trajectory.json"
+        rewards = (result.get("verifier_result") or {}).get("rewards") or {}
+        error = (result.get("exception_info") or {}).get("exception_type")
+        if not isinstance(rewards, dict) or not all(
+            type(v) in (float, int) and isfinite(v) for v in rewards.values()
+        ):
+            raise ValueError("expected finite numeric Harbor rewards")
+        spans = list(atif_spans(trace))
+        items.append(
+            {
+                "task": result["task_name"],
+                "task_checksum": result.get("task_checksum"),
+                "source": result.get("source"),
+                "agent": result["agent_info"].get("name"),
+                "telemetry": project(result, trace).model_dump(exclude_none=True),
+                "error": error,
+                "upstream_rewards": rewards if rewards and not error else None,
+                "trace": [s.model_dump(exclude_none=True) for s in spans],
+            }
+        )
+    if not items:
+        raise ValueError("no Harbor trials found")
+    return {"origin": "harbor", "independent_grading": False, "trials": items}

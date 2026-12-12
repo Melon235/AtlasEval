@@ -1,0 +1,16 @@
+name: portable
+casebook: cases.yaml
+agents:
+  - name: local
+    kind: command
+    command:
+      - "{python}"
+      - -c
+      - |
+        import json, sys
+        data = json.load(sys.stdin)
+        values = json.loads(data["files"]["values.json"])
+        summary = dict(total=sum(values), count=len(values))
+        print(json.dumps({"answer":json.dumps(summary),
+          "events":[{"kind":"tool","name":"sum","args":values,"status":"ok"}]}))
+verifier: trusted

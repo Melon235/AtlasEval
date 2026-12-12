@@ -1,0 +1,81 @@
+<!doctype html><html lang="zh-CN">
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>AtlasEval · 实验总览</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f4f6f8;color:#142333;font:14px/1.55 system-ui,sans-serif;font-variant-numeric:tabular-nums}
+header{background:#142333;color:white;padding:22px 0}main,nav{width:min(1120px,92%);margin:auto}
+nav,.line{display:flex;gap:14px;align-items:center;justify-content:space-between;flex-wrap:wrap}
+nav b{font-size:22px;letter-spacing:-.7px}nav b:before{content:"◩";color:#59d2b1;margin-right:10px}
+nav span{color:#bad0da;font-size:13px}input,select,a{font:inherit;padding:8px 13px;border:1px solid #d6e0e5;background:white;color:#194263;border-radius:7px;max-width:100%}
+a{text-decoration:none;font-weight:600}a:hover{background:#e4f2f3}select{cursor:pointer}
+h1{font-size:30px;margin:24px 0 2px;overflow-wrap:anywhere}h2{font-size:18px;margin:25px 0 10px}
+p,small{color:#53687b}p{margin:6px 0 18px}section{background:#fff;border:1px solid #dfe6eb;border-radius:10px;overflow:auto;margin:10px 0}
+table{border-collapse:collapse;text-align:left;width:100%;white-space:nowrap}th{font-size:12px;color:#425568;background:#edf2f6}
+td,th{padding:12px 16px;border-bottom:1px solid #eff2f4}tr:last-child td{border-bottom:none}
+td a{padding:0;border:0}tr:hover td{background:#f7fafb}.pass{color:#007462}.fail{color:#b64027}.unknown{color:#97651a}
+.bar{width:110px;display:inline-block;margin-right:10px;height:8px;background:#eef1f6;border-radius:4px;overflow:hidden}
+.bar i{display:block;height:100%;background:#009681}#filters{justify-content:flex-start;gap:8px}#count{margin-left:auto}
+#chart{display:grid;grid-template-columns:repeat(auto-fit,minmax(270px,1fr));gap:14px}
+article{background:white;border-radius:10px;border:1px solid #dfe6eb;padding:16px}
+article div{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-top:8px}
+footer{padding:16px 0 30px;color:#63788a}
+</style>
+<header><nav><b>AtlasEval</b><span id="total"></span><select aria-label="切换实验" id="runs"></select></nav></header>
+<main>
+<div class="line"><h1 id="name"></h1><a id="link">查看详细报告 ↗</a></div>
+<p id="meta"></p>
+<section><table><thead><tr><th>配置</th><th>pass@1</th><th>通过 / 失败 / 未知</th><th>P95 ms</th><th>Token / 成功</th><th>成本 / 成功</th><th>高频失败线索</th></tr></thead><tbody id="agents"></tbody></table></section>
+<p id="note"></p><div id="chart"></div>
+<h2>逐题结果</h2>
+<div class="line" id="filters"><input id="query" aria-label="搜索" placeholder="搜索任务或失败线索">
+<select id="who" aria-label="配置筛选"></select><select id="suite" aria-label="任务集筛选"></select>
+<select id="state" aria-label="状态筛选"><option value="">全部状态</option><option value="pass">通过</option><option value="fail">失败</option><option value="unknown">未知</option></select>
+<small id="count"></small></div>
+<section><table><thead><tr><th>证据</th><th>任务</th><th>配置</th><th>状态</th><th>耗时 ms</th><th>线索 / 判据</th></tr></thead><tbody id="trials"></tbody></table></section>
+<footer>仅按完整配对问题汇总通过率。前沿标记 ◆ 反映本次实验的成本与通过率。缺失指标显示为 — 。</footer>
+</main>
+<script id="data" type="application/json">__PAYLOAD__</script>
+<script>
+"use strict";
+const $=id=>document.getElementById(id), runs=JSON.parse($("data").textContent);
+const pct=v=>v==null?"—":(v*100).toFixed(1)+"%", num=v=>v==null?"—":Math.round(v).toLocaleString();
+const put=(parent,tag,value)=>{const el=document.createElement(tag);el.textContent=value;parent.append(el);return el};
+const options=(id,title,names)=>$(id).replaceChildren(new Option(title,""),...names.map(n=>new Option(n,n)));
+const bar=(parent,value)=>{const b=put(parent,"span","");b.className="bar";put(b,"i","").style.width=pct(value??0);parent.append(pct(value))};
+function selected(){return runs[$("runs").selectedIndex]}
+function filter(){
+ const r=selected(), list=$("trials");list.replaceChildren();
+ const trialRows=r.trials.filter(t=>(!$("who").value||$("who").value===t.agent)&&(!$("state").value||$("state").value===t.state)&&(!$("suite").value||$("suite").value===t.suite)&&[t.task,t.agent,t.reason,t.id,...t.labels].join(" ").toLowerCase().includes($("query").value.trim().toLowerCase()));
+ $("count").textContent=trialRows.length+" / "+r.trials.length+" 试次";
+ for(const t of trialRows){
+ const tr=put(list,"tr",""),td=put(tr,"td","");
+ if(t.available){put(td,"a",t.id+" ↗").href="./"+encodeURIComponent(r.id)+"/trials/"+encodeURIComponent(t.id)+"/grade.json"}else td.textContent=t.id;
+ put(tr,"td",t.task+" · "+t.repeat);put(tr,"td",t.agent);put(tr,"td",t.state).className=t.state;
+ put(tr,"td",num(t.duration));put(tr,"td",[...t.labels,t.reason].filter(Boolean).join(" · ")||"—");
+ }}
+function show(){
+ const r=selected(),s=r.summary;
+ $("name").textContent=r.name;
+ $("link").href="./"+encodeURIComponent(r.id)+"/report.html";
+ $("meta").textContent=[r.source==="offline"?"合成网关 · 费用模拟":r.source==="openai"?"模型网关 · 费用估算":"本地记录",r.model||"无指定模型",r.date.slice(0,19)+" UTC","v"+r.version,r.engine].join("   /   ");
+ $("agents").replaceChildren();
+ for(const [name,a] of Object.entries(s.agents).sort((x,y)=>(y[1].pass_at_1??-1)-(x[1].pass_at_1??-1))){
+ const tr=put($("agents"),"tr","");put(tr,"td",name+((s.pareto||[]).includes(name)?" ◆":""));bar(put(tr,"td",""),a.pass_at_1);
+ put(tr,"td",[a.passed,a.failed,a.unknown].join(" / "));put(tr,"td",num(a.p95_ms));put(tr,"td",num(a.tokens_per_success));
+ put(tr,"td",a.estimated_per_success==null?"—":a.currency+" "+a.estimated_per_success.toFixed(6));
+ const top=Object.entries(a.diagnostics||{}).sort((x,y)=>y[1]-x[1])[0];put(tr,"td",top?top.join(" × "):"—");
+ }
+ $("note").textContent=s.complete.length+" 个完整配对问题 · "+s.excluded.length+" 个排除问题";
+ $("chart").replaceChildren();
+ for(const [label,curve] of Object.entries(s.curves||{})){
+ const card=put($("chart"),"article","");put(card,"b",label+" · AUC "+pct(curve.normalized_auc));
+ for(const [cap,v] of curve.points){const row=put(card,"div",num(cap)+" tokens");bar(put(row,"span",""),v)}
+ }
+ options("who","全部配置",Object.keys(s.agents));options("suite","全部任务集",[...new Set(r.trials.map(t=>t.suite))]);
+ $("query").value="";$("state").value="";filter()
+}
+$("total").textContent=runs.length+" 组实验 · 离线报告";
+runs.forEach((r,i)=>$("runs").add(new Option(r.name+" · "+r.date.slice(0,16).replace("T"," ")+" · v"+r.version,i)));
+$("runs").onchange=show;for(const id of ["query","who","suite","state"])$(id).oninput=filter;show();
+</script></html>

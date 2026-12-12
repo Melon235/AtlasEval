@@ -8,6 +8,19 @@ def run(req: Request) -> Response:
     kind = req.agent.kind
     if kind == "noop":
         return Response(work)
+    import json
+
+    from .. import atlasbench
+
+    if req.task_id in atlasbench.CATALOG:
+        family, index = atlasbench.CATALOG[req.task_id]
+        if kind == "reference":
+            if family == "coding":
+                (work / "solution.py").write_text(atlasbench.solution(index))
+            else:
+                case = atlasbench.generate(req.task_id)
+                (work / "answer.txt").write_text(json.dumps(case.assertions["answer"].expected))
+        return Response(work)
     if (work / "boltons").exists():
         target = work / "boltons/dictutils.py"
         insert = (

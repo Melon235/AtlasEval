@@ -2,7 +2,7 @@
 
 [回到首页](../README.md)
 
-首版为 Python 模块化单体。实验层决定任务矩阵、随机顺序和重复次数。每个 slot 只执行一次，无自动重试。后端接收统一的 Request，返回可核验的工作区和遥测。判题器不使用 Agent 自评或 Harbor reward。各模块通过 [ports.py](../src/atlaseval/ports.py) 的 Backend、Verifier 协议解耦。
+主引擎采用 Python 模块化单体。实验层决定任务矩阵、随机顺序和重复次数。每个 slot 只执行一次，无自动重试。后端接收统一的 Request，返回可核验的工作区和遥测。判题器不使用 Agent 自评或 Harbor reward。各模块通过 [ports.py](../src/atlaseval/ports.py) 的 Backend、Verifier 协议解耦。
 
 ## AtlasRuntime 原生后端
 
@@ -12,8 +12,9 @@
 git clone https://github.com/Melon235/AtlasRuntime.git
 cd AtlasRuntime
 git checkout 826111cedda50204191948931f4d5b14410a722e
-uv sync --locked --extra app --extra mcp --extra dev
+uv sync --locked --extra app --extra mcp --extra dev --extra sandbox
 export ATLAS_BIN="$PWD/.venv/bin/atlas"
+export ATLAS_PYTHON="$PWD/.venv/bin/python"
 cd ../AtlasEval
 uv run atlaseval run configs/atlas-smoke.yaml --fail-on-failure
 uv run atlaseval inspect-atlas ../AtlasRuntime/src/atlasos/app/static/observability-cases.json
@@ -21,7 +22,7 @@ uv run atlaseval inspect-atlas ../AtlasRuntime/src/atlasos/app/static/observabil
 
 该提交的 dev extra 包含 AnyCode 持久化后端。缺失依赖时可能出现 CLI 状态为 COMPLETED 但文件未写出的情况。S01 对实际文件内容及模式约定逐项检查。仅此脚本化用例采用 `--provider deterministic --no-sandbox`，仅使用临时目录，不接触用户代码。确定性请求的 Token 为脚本记录值。
 
-真实运行沿用 Atlas 自身的 Host、授权工作区、预检和沙箱。另行在 AtlasRuntime 环境安装 `--extra sandbox` 并按其文档配置 OpenSandbox。后端收集 `goal-app-*/workspace` 的导出内容，不读未变动的 Host 种子目录作为答案。每个临时运行结束后只保留文件和有限的指标投影，原始聊天及私有账本不进入实验目录。
+真实运行沿用 Atlas 自身的 Host、授权工作区、预检和沙箱。计量运行使用同一 AtlasRuntime 环境的 `GoalRunOptions` 和 `run_goal`，显式传递模型、委派额度、沙箱和写入授权。需要 OpenSandbox 服务及其可以使用的 Atlas 镜像。后端收集 `goal-app-*/workspace` 的导出内容，不读未变动的 Host 种子目录作为答案。每个临时运行结束后只保留文件和有限的指标投影，原始聊天及私有账本不进入实验目录。
 
 `inspect-atlas` 也可读取本地 Main 的 `session.json`。对于 Observability 的公开归档，按案例统计五阶段 yes、no、unknown 以及历史判定，不能把引用条数当作全部必需材料数。没有引用时计数为零，不代表交付成功率为 100%。归档分析不计入横评。
 
@@ -35,24 +36,30 @@ uv run atlaseval run configs/harbor-smoke.yaml
 uv run atlaseval check-backends configs/pilot.yaml
 ```
 
-也可以设置 `HARBOR_BIN` 指向可执行文件绝对路径。每次尝试生成 Harbor 任务包，Dockerfile 只复制公开 seed。Harbor 在容器内运行 `qwen-coder`、`kimi-code` 或 `nop`，导出 `/app`。AtlasEval 对比整棵树，通过另一无网络容器执行判题。主引擎会丢弃临时 Harbor 日志，保留可用的 ATIF 根轨迹工具名和用量，不累计未经确认的子轨迹。外部 CLI 的 `version` 字段会传入 Harbor 的安装参数。首轮试跑模板未固定两个 CLI 的发行版本，正式实验应指定并检查回执。
+也可以设置 `HARBOR_BIN` 指向可执行文件绝对路径。每次尝试生成 Harbor 任务包，Dockerfile 只复制公开 seed。Harbor 在容器内运行 `qwen-coder`、`kimi-code` 或 `nop`，导出 `/app`。AtlasEval 对比整棵树，通过另一无网络容器执行判题。主引擎会丢弃临时 Harbor 日志，保留可用的 ATIF 根轨迹工具名和用量，不累计未经确认的子轨迹。外部 CLI 的 `version` 字段会传入 Harbor 的安装参数。试跑模板固定 Qwen Code 0.29.9 与 Kimi Code 2.10.0，核对实际回执。
 
 ## 真实模型试跑
 
-只在确认 API 可用性、费用、账号限额和隔离条件后运行。以下命令使用已在私有环境配置的 `DEEPSEEK_API_KEY`。可用 `DEEPSEEK_BASE_URL` 指定兼容服务的纯地址，勿在地址或配置里写入凭据。后端必须能从各自的执行环境访问同一服务。当前适配 Atlas 产品入口的 `deepseek-chat` 别名，别名无法保证底层权重相同。
+在 Cloud 的私密配置中设置 `DEEPSEEK_API_KEY`、`OPEN_SANDBOX_ENDPOINT`（`https://host:port` 或 `host:port`），按服务配置提供 `OPEN_SANDBOX_API_KEY` 和 `ATLASOS_SANDBOX_IMAGE`。可选 `DEEPSEEK_BASE_URL` 指向受信任的兼容 HTTPS 服务，默认使用 DeepSeek 官方地址。不要把凭据写进配置、日志或 Git。启动前应核对服务价格和专用账户限额。
+
+Linux 上若容器不能在线安装客户端，可把 Node 22+ 的 Linux glibc 二进制和 npm 安装目录打包成本地镜像。此过程会下载公开软件包，镜像仅供本机使用。不要把个人 npm 凭据复制进镜像。
 
 ```bash
+bash scripts/build-clients.sh
+export ATLAS_EVAL_CLIENT_IMAGE=atlaseval-clients:0.2
 uv run atlaseval plan configs/pilot.yaml
-uv run atlaseval run configs/pilot.yaml --live
+uv run atlaseval check-backends configs/pilot.yaml --probe-docker --probe-agents
 ```
 
-模板会计划 **9 次真实尝试**。首版没有统一的账单硬上限，建议先用单题和受限额度专用密钥。不要向执行环境暴露生产数据。外部 Agent 可能自动批准操作并访问网络，不能用其表现推断人工审批能力。默认日志不会写入 API 密钥，但工作区本身由 Agent 生成，分享前仍需检查。配置了相同模型只代表实验意图，报告中的版本、模型回执、耗时与权限差异需单独审阅。
+请备好判题镜像（见 [grading.py](../src/atlaseval/grading.py) 的 `IMAGE`）。`--probe-docker` 仅使用本地镜像。默认自动选择 Docker 网桥地址或 rootless Docker 主机地址。Docker Desktop 等环境可用 `ATLAS_EVAL_DOCKER_HOST=host.docker.internal` 指定容器能访问的主机。每个试次只在运行期间开放独立端口，使用随机短期令牌。网关使用 HTTP，仅在受控主机网络内运行。
+
+确认范围和预算后，`uv run atlaseval run configs/pilot.yaml --live` 会发起 **9 次真实尝试**。不要重复启动，重复执行会新建预算。外部 Agent 可能自动批准操作和访问网络，不能把生产数据交给这些环境。上游价格、网关控制及其限制见[使用指南](guide.md)。
 
 ## 新增任务或后端
 
 1. 在 `src/atlaseval/benchmarks/<ID>/` 添加 `task.yaml`、`workspace/`、`check.py`。可选 `noise/` 只能添加新文件，使用 `<ID>-noise` 选择。公开题面和输出限制要一致。
 2. 检查器从工作目录读取待验文件，提供与 `checks` 声明完全相同的布尔字典。先用已知正确、错误及空对照校准。检查器中导入或运行候选实现时抛出的异常计功能失败，检查器自身也应有测试覆盖。
-3. 扩展 `domain.Agent` 的类型和路由，按协议实现后端，在 `engine.BACKENDS` 注册。新增外部执行路径必须使用 Docker 判题，避免让候选代码在宿主执行。
+3. 通用接入可直接使用 [casebook 与外部后端](guide.md)，无需修改主引擎。执行候选代码的外部路径必须使用 Docker 判题。
 4. 运行 `uv run pytest` 和离线校准。超出试次工作区限制（1,024 个条目、4 MiB 内容、非普通文件和链接）的交付按非法产物处理。比较相对路径和内容哈希，忽略根目录 .git 和 Python 字节码缓存。暂不比较文件权限。
 
 ## 输出与退出码

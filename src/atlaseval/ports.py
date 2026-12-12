@@ -1,10 +1,10 @@
 """Adapters receive only the public workspace and instruction."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Protocol
 
-from .domain import Agent, Execution, Telemetry
+from .domain import Agent, Execution, Span, Telemetry
 
 
 @dataclass(frozen=True)
@@ -15,6 +15,12 @@ class Request:
     scratch: Path
     timeout: int
     model: str | None
+    task_id: str = ""
+    base_url: str | None = None
+    token: str | None = field(default=None, repr=False)
+    spans: list[Span] = field(default_factory=list)
+    new_paths: tuple[str, ...] = ()
+    key_env: str = "DEEPSEEK_API_KEY"
 
 
 @dataclass(frozen=True)
