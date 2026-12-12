@@ -35,6 +35,63 @@ def errors():
         raise typer.Exit(2) from e
 
 
+@app.command("budget")
+def budget(
+    name: str,
+    init: float | None = typer.Option(None, min=0),
+    spent: float = typer.Option(0.0, min=0),
+    currency: str = "CNY",
+    provider: str = "openai",
+):
+    """Show a shared account. --init CAP creates it once, with optional --spent."""
+    from .budget import account
+
+    with errors():
+        typer.echo(
+            json.dumps(
+                account(name, limit=init, spent=spent, currency=currency, provider=provider),
+                indent=2,
+            )
+        )
+
+
+@app.command("reconcile")
+def reconcile_budget(
+    name: str,
+    reservation: str,
+    charged: float = typer.Option(..., min=0),
+    confirm_stopped: bool = False,
+):
+    """Settle one interrupted/uncertain reservation against a verified bill."""
+    from .budget import reconcile
+
+    with errors():
+        if not confirm_stopped:
+            raise ValueError("verify the bill and process exit, then use --confirm-stopped")
+        typer.echo(json.dumps(reconcile(name, reservation, charged), indent=2))
+
+
+@app.command("verify")
+def verify_evidence(run_dir: Path, regrade: Path | None = None):
+    """Check a sealed experiment and optionally its regrade offline."""
+    from .evidence import verify
+    from .storage import fingerprint
+
+    with errors():
+        m, _, grades = verify(run_dir, regrade)
+        typer.echo(
+            json.dumps(
+                dict(
+                    manifest_sha256=fingerprint(m),
+                    verified=len(grades),
+                    regrade_verified=regrade is not None,
+                    identities=m["identities"],
+                ),
+                indent=2,
+            )
+        )
+
+
 @app.command("fetch-tokenizer")
 def fetch_tokenizer():
     """Download and verify the official DeepSeek V4 tokenizer data once."""
@@ -86,6 +143,35 @@ def run(
         summary = render(root)
         show(root, summary)
         if fail_on_failure and any(r["failed"] for r in summary["agents"].values()):
+            raise typer.Exit(1)
+
+
+@app.command()
+def evaluate(
+    config: Path,
+    out: Path = Path("runs"),
+    live: bool = typer.Option(False, "--live"),
+    allow_command: bool = typer.Option(False, "--allow-command"),
+    reviewer: Path | None = typer.Option(
+        None, help="Also request a paid review from this trusted config."
+    ),
+    fail_on_regression: bool = False,
+):
+    """Run a paired study, regrade, diagnose and export the review handoff."""
+    from .pipeline import evaluate as pipeline
+
+    with errors():
+        root, summary = pipeline(
+            load(config), out, live=live, allow_command=allow_command, reviewer=reviewer
+        )
+        typer.echo(f"Evaluation: {root / 'index.html'}")
+        for decision in summary["decisions"]:
+            typer.echo(f"{decision['candidate']} vs {decision['baseline']} · {decision['state']}")
+        if summary["unknown"]:
+            raise typer.Exit(2)
+        if fail_on_regression and any(
+            d["regressions"] or d["state"] == "write_violation" for d in summary["decisions"]
+        ):
             raise typer.Exit(1)
 
 
@@ -178,6 +264,7 @@ def check_backends(
     probe_docker: bool = False,
     probe_agents: bool = False,
     probe_exports: bool = False,
+    allow_command: bool = typer.Option(False, "--allow-command"),
 ):
     """Check required binaries and Harbor's agent routing without calling models."""
     import shutil
@@ -189,9 +276,18 @@ def check_backends(
 
     with errors():
         exp = load(config)
+        from . import sources
+
+        trees = {}
+        if any(a.source for a in exp.agents):
+            trees, identities = sources.prepare(exp, allow_command)
+            for name in trees:
+                typer.echo(f"{name} · {identities[name]['source']['commit']}")
+            if probe_exports:
+                raise ValueError("export probe only supports the installed Atlas version")
         required = set()
         for agent in exp.agents:
-            if agent.backend in ("harbor", "atlas"):
+            if agent.backend in ("harbor", "atlas") and not agent.source:
                 required.add(os.getenv(agent.backend.upper() + "_BIN", agent.backend))
         if exp.verifier == "docker":
             required.add("docker")
@@ -220,6 +316,9 @@ def check_backends(
                     scratch,
                     exp.timeout_seconds,
                     exp.model,
+                    source_root=trees[agent.name].export(scratch / "source")
+                    if agent.source
+                    else None,
                     write_paths=tuple(task.allowed),
                     new_paths=tuple(n for n in task.allowed if not (workspace / n).exists()),
                 )

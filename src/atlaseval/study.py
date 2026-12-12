@@ -41,6 +41,7 @@ def _row(root, slot, task, split, revision):
         else None,
         cost=r.service.get("estimated_cost"),
         attempts=t.planner_attempts,
+        json_handoff=t.json_handoff,
         hint_sent=t.planner_hint_sent,
         writer_read_hint_sent=t.writer_read_hint_sent,
         writer_read_hint_sha256=t.writer_read_hint_sha256,
@@ -82,7 +83,17 @@ def _arm(agent, rows):
             and r.get("writer_targets_without_read") is not None
         ]
         missing = sum(r["writer_targets_without_read"] > 0 for r in declared)
+        evidence = [
+            r["json_handoff"]
+            for r in rows
+            if r.get("json_handoff")
+            and set(r["json_handoff"]) == {"checked", "attempted", "corrected"}
+        ]
         dag = dict(
+            handoff_observed=len(evidence),
+            handoff={k: sum(e[k] for e in evidence) for k in ("checked", "attempted", "corrected")}
+            if evidence
+            else None,
             observed=sum(r.get("attempts") is not None for r in rows),
             writer_hints=sum(r.get("writer_read_hint_sent") is True for r in rows),
             writer_observed=len(declared),
@@ -204,6 +215,8 @@ def _decision(base, agent, factor, groups, revision):
         state = "not_exercised"
     elif overall["regressions"]:
         state = "regression"
+    elif not groups["holdout"]:
+        state = "development_only"
     elif not held["wins"]:
         state = "no_transfer"
     elif held["wins"] < 2:
@@ -215,6 +228,7 @@ def _decision(base, agent, factor, groups, revision):
         baseline=base.name,
         candidate=agent.name,
         factor=factor,
+        commits={a.name: a.source.commit for a in (base, agent) if a.source},
         exposure=exposure,
         state=state,
         auto_apply=False,

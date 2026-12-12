@@ -46,6 +46,8 @@ def external(req: Request) -> Response:
         if req.base_url:
             env.update(OPENAI_BASE_URL=req.base_url, OPENAI_API_KEY=req.token)
         args = req.agent.command.copy()
+        if req.source_root:
+            args = [arg.replace("{source}", str(req.source_root)) for arg in args]
         if args[0] == "{python}":
             args[0] = sys.executable
         code, output = invoke(args, req.workspace, req.timeout, env, json.dumps(payload).encode())

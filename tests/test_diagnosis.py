@@ -183,13 +183,17 @@ def test_study_reuses_grade_hashes_and_matches_baseline_per_round(tmp_path):
     } == lost
 
 
-def test_unknown_exit_code_and_no_private_tool_strings(tmp_path):
+def test_unknown_exit_code_and_no_private_tool_strings(tmp_path, monkeypatch):
+    original = engine.grading.score
+
+    def unknown(*args, **kwargs):
+        g = original(*args, **kwargs)
+        return type(g).model_validate(
+            {**g.model_dump(), "verdict": "unknown", "reason": "untrusted detail"}
+        )
+
+    monkeypatch.setattr(engine.grading, "score", unknown)
     root = fixture_run(tmp_path)
-    f = root / "trials/t00001/grade.json"
-    g = read_json(f)
-    g["verdict"] = "unknown"
-    g["reason"] = "untrusted detail"
-    write_json(f, g)
     result = CliRunner().invoke(app, ["diagnose", str(root)])
     assert result.exit_code == 2
     (r,) = (root / "diagnostics").glob("*/report.html")

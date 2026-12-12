@@ -88,6 +88,11 @@ def test_review_single_call_billing_and_redaction(tmp_path, monkeypatch):
     cfg["gateway"]["token_estimator"] = "bytes"
     cfg["gateway"]["url_env"] = "REVIEW_URL"
     cfg["gateway"]["key_env"] = "REVIEW_KEY"
+    from atlaseval.budget import account
+
+    monkeypatch.setenv("ATLAS_EVAL_BUDGET_DIR", str(tmp_path / "budget"))
+    cfg["gateway"]["budget_account"] = "team"
+    account("team", limit=3, spent=0.1)
     monkeypatch.setenv("REVIEW_URL", "https://example.invalid")
     monkeypatch.setenv("REVIEW_KEY", "test-value-secret")
     config = tmp_path / "reviewer.yaml"
@@ -130,38 +135,45 @@ def test_review_single_call_billing_and_redaction(tmp_path, monkeypatch):
     assert len(seen) == 1 and b"secret_name" not in seen[0] and b"test-value-secret" not in seen[0]
     bill = read_json(dest / "budget.json")
     assert bill["estimated_cost"] == pytest.approx(0.0012) and bill["tokens"] == 450
+    assert account("team")["spent"] == pytest.approx(
+        0.1 + read_json(dest / "budget.json")["estimated_cost"]
+    )
+    assert account("team")["reserved"] == 0
     assert all("never save this" not in p.read_text() for p in dest.glob("*"))
     assert read_json(dest / "review.json")["evidence_sha256"] == fingerprint(packet(root))
 
 
-def test_packet_exports_only_numeric_request_details(tmp_path):
-    root = sample(tmp_path)
-    trial = root / "trials/t00001"
-    grade = read_json(trial / "grade.json")
-    receipt = grade["receipt"]
-    receipt["trace"] = [
-        dict(
-            kind="model",
-            name="never_echo",
-            source="gateway",
-            status="ok",
-            sent=90,
-            received=8,
-            reasoning_tokens=3,
-            cached=5,
-            estimated_input=94,
+def test_packet_exports_only_numeric_request_details(tmp_path, monkeypatch):
+    original = engine.attempt
+
+    def scripted(*args, **kwargs):
+        r = original(*args, **kwargs)
+        receipt = r.model_dump()
+        receipt["trace"] = [
+            dict(
+                kind="model",
+                name="never_echo",
+                source="gateway",
+                status="ok",
+                sent=90,
+                received=8,
+                reasoning_tokens=3,
+                cached=5,
+                estimated_input=94,
+            )
+        ]
+        receipt["telemetry"]["plan_error_fields"] = ["nodes[1].private_key.paths"]
+        receipt["telemetry"].update(
+            planner_attempts=2,
+            first_plan_error="SCHEMA_INVALID",
+            first_plan_error_fields=["nodes.[].private_key"],
+            plan_schema_valid=True,
+            writer_targets_without_read=1,
         )
-    ]
-    receipt["telemetry"]["plan_error_fields"] = ["nodes[1].private_key.paths"]
-    receipt["telemetry"].update(
-        planner_attempts=2,
-        first_plan_error="SCHEMA_INVALID",
-        first_plan_error_fields=["nodes.[].private_key"],
-        plan_schema_valid=True,
-        writer_targets_without_read=1,
-    )
-    write_json(trial / "grade.json", grade)
-    write_json(trial / "receipt.json", receipt)
+        return type(r).model_validate(receipt)
+
+    monkeypatch.setattr(engine, "attempt", scripted)
+    root = sample(tmp_path)
     row = packet(root)["facts"][0]
     assert row["model_calls"] == [
         dict(input=90, output=8, reasoning=3, cached_input=5, estimated_input=94)

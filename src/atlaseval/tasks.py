@@ -41,7 +41,7 @@ def prepare(task_id: str, workspace: Path, cases: dict[str, Case] | None = None)
             dst.parent.mkdir(parents=True, exist_ok=True)
             dst.write_text(v)
         coding = task_id in atlasbench.CATALOG and task_id.startswith("coding")
-        checks = ["edges", "mixed", "generated"] if coding else list(case.assertions)
+        checks = ["edges", "mixed", "generated"] if coding else sorted(case.assertions)
         return Task(
             id=task_id,
             problem=task_id,

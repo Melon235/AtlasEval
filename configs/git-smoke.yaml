@@ -1,0 +1,21 @@
+name: atlas-commit-smoke
+# Trusted, local commits. No model, paid gateway, or OpenSandbox.
+tasks: [S01]
+agents:
+  - name: baseline
+    kind: atlas-offline
+    source:
+      repo_env: ATLAS_RUNTIME_REPO
+      commit: "11424b385462b8b22c4a076c48972333cf1314a6"
+  - name: candidate
+    kind: atlas-offline
+    source:
+      repo_env: ATLAS_RUNTIME_REPO
+      commit: "8106f3bcdfa093e5a44b04e397217437db41a4bc"
+study:
+  baseline: baseline
+  candidates: [candidate]
+  holdout_tasks: []
+jobs: 2
+timeout_seconds: 90
+verifier: trusted

@@ -8,6 +8,7 @@ from typing import Annotated, Literal
 import yaml
 from pydantic import Field
 
+from .budget import reserve
 from .diagnosis import review_facts
 from .domain import Agent, GatewayConfig, Limits, Record
 from .engine import new_id
@@ -172,8 +173,7 @@ def validate(review: Review, bundle):
     return review
 
 
-def _live(dest, config, facts):
-    spec = Reviewer.model_validate(yaml.safe_load(config.read_text()))
+def _live(dest, spec, facts):
     cfg = spec.gateway
     if (
         cfg.provider != "openai"
@@ -198,8 +198,11 @@ def _live(dest, config, facts):
     write_json(
         dest / "budget.json", {"state": "pending", "currency": cfg.currency, "limit": cfg.run_cost}
     )
-    code, body = meter.chat(request)
+    with reserve(ledger, "review-" + dest.name) as reservation:
+        code, body = meter.chat(request)
     bill = {
+        "budget_account": cfg.budget_account,
+        "reservation_id": reservation,
         "state": "uncertain" if ledger.uncertain or ledger.held else "settled",
         "model": spec.model,
         "models_returned": sorted(meter.returned),
@@ -226,6 +229,16 @@ def _live(dest, config, facts):
 def run_review(root: Path, *, config=None, live=False, response=None):
     if live != bool(config) or (live and response):
         raise ValueError("use --live with --config, or import --response offline")
+    if live:
+        reviewer = (
+            config
+            if isinstance(config, Reviewer)
+            else Reviewer.model_validate(yaml.safe_load(config.read_text()))
+        )
+        run_gateway = read_json(root / "manifest.json")["experiment"].get("gateway") or {}
+        if shared := run_gateway.get("budget_account"):
+            if reviewer.gateway.budget_account != shared:
+                raise ValueError("this review must use the same shared budget")
     bundle = packet(root)
     digest = fingerprint(bundle)
     dest = root / "reviews" / new_id()
@@ -236,7 +249,7 @@ def run_review(root: Path, *, config=None, live=False, response=None):
         {"evidence_sha256": digest, "system": SYSTEM, "facts": bundle["facts"]},
     )
     if live:
-        review = _live(dest, config, bundle["facts"])
+        review = _live(dest, reviewer, bundle["facts"])
     elif response:
         raw = read_json(response)
         if raw.get("evidence_sha256") != digest:

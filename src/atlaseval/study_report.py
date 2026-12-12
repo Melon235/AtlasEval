@@ -6,6 +6,7 @@ from .report import md, number
 
 SPLITS = {"all": "全部", "development": "开发题", "holdout": "留出题"}
 ACTIONS = {
+    "development_only": "仅开发题验证，需独立留出题复验",
     "incomplete": "补齐缺失或未知结果，再判断收益",
     "write_violation": "检查越界写入，暂停采用",
     "regression": "回放新增失败，暂停采用",
@@ -167,6 +168,9 @@ def _table(key, arms, unit):
     for name, a in arms.items():
         d = a["dag"]
         sub = f"重试 {d['retries']} 次 · 重试后通过 {d['retry_passed']}" if d else ""
+        if d and d.get("handoff"):
+            counts = d["handoff"]
+            sub += f" · JSON 纠正 {counts['corrected']}/{counts['attempted']}（可观测 {d['handoff_observed']} 次）"
         if a["mode"] == "main_dynamic" and a["workers_observed"]:
             sub = f"实际委派 {a['with_workers']} / {a['workers_observed']}"
         rows += f"""<tr>

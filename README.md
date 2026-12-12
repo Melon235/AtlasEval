@@ -2,9 +2,22 @@
 
 AtlasEval 是面向完整 Agent 的评测框架。提供任务、工作区和受控服务，记录 Agent 的模型调用、工具操作与委派，独立验证最终产物和可观测副作用。可以比较多个 Agent，也可以对同一个 Agent 的版本、并发度和重试策略做回归测试。
 
-**0.6.0** 支持 AtlasRuntime、Qwen Code、Kimi Code、外部命令、HTTP 服务和 Python 插件。Harbor 负责部分 Agent 的执行环境，AtlasEval 负责实验设计、证据、判分和统计。
+**0.7.0** 支持 AtlasRuntime、Qwen Code、Kimi Code、外部命令、HTTP 服务和 Python 插件。Harbor 负责部分 Agent 的执行环境，AtlasEval 负责实验设计、证据、判分和统计。
 
 [使用指南](docs/guide.md) · [配对实验](docs/study.md) · [LLM 评审与 Agent RSI](docs/rsi.md) · [设计草案](docs/design.md) · [框架调研与源码索引](docs/research.md) · [实验协议](docs/protocol.md) · [接入与扩展](docs/integration.md) · [第三方来源](THIRD_PARTY.md)
+
+## 一份配置完成双版本对照
+
+[版本对照与共享预算](docs/verified-evaluation.md) 包含可直接运行的示例。使用 `evaluate` 一次完成实验、原始证据核验、独立复判、配对分析、故障诊断和离线评审输入导出。打开输出目录的 `index.html` 查看各组成绩、回归试次和复验建议。机器可读取 `evaluation.json`。
+
+```bash
+uv sync --locked --extra tokenizer
+uv run --no-sync atlaseval evaluate configs/study.yaml
+```
+
+- [Git 双版本离线验收](configs/git-smoke.yaml) 使用本机两个完整提交，各自在独立副本中运行，不切换分支。支持 AtlasRuntime 和遵循 JSON 协议的本地命令。只在信任所选代码时加 `--allow-command`。
+- [PlanDAG 版本对照](configs/git-plandag.yaml) 使用高强度思考和显式共享账户。必须指定 `--live` 才会发起付费评测。可选的[评审配置](configs/git-reviewer.yaml)与执行端共用账户。
+- `atlaseval verify` 离线核对封存证据。严格的 `compare` 只比较相同配置的完整记录，改动版本或选项时请预先声明配对方案。旧记录仍可以查看和诊断。
 
 ## 从失败试次定位故障
 
@@ -84,7 +97,7 @@ uv run --extra tokenizer atlaseval check-backends configs/pilot.yaml --probe-doc
 
 推荐使用[思考模式与 Planned DAG](configs/thinking.yaml)。三款 Agent 共执行 9 次，本配置合计上限为 10 元。参见[计划与计量](docs/integration.md#planned-dag)。
 
-早期[非思考模式对照](configs/pilot.yaml) 计划对同一组 3 道开发题执行 9 次尝试，使用 `deepseek-flash`，单次实验总预算为 90 元。每个试次上限 600 秒、40 次请求和 10 万 Token。计费依赖配置价格及供应商回执，运行前请核对[预算规则](docs/guide.md#预算与故障)。模板中的实验互不共享余额。
+早期[非思考模式对照](configs/pilot.yaml) 计划对同一组 3 道开发题执行 9 次尝试，使用 `deepseek-flash`，单次实验总预算为 90 元。每个试次上限 600 秒、40 次请求和 10 万 Token。计费依赖配置价格及供应商回执，运行前请核对[预算规则](docs/guide.md#预算与故障)。原有试跑模板各自计费。需共用总上限时，请为各次运行及评审配置相同的 `gateway.budget_account`。
 
 ## 独立判题后的 LLM 评审
 

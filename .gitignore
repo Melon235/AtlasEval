@@ -10,4 +10,5 @@ runs/
 dist/
 build/
 *.log
+budgets.sqlite3*
 .DS_Store

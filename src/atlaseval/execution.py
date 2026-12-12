@@ -73,6 +73,7 @@ def dispatch(req, backend, ledger):
     req.spans.extend(meter.trace)
     service = {
         "currency": ledger.config.currency,
+        "request_profiles_sha256": sorted(meter.request_profiles),
         "estimated_cost": None if meter.uncertain else round(meter.cost, 10),
         "operations": meter.operations,
         "effects": [fingerprint(e) for e in meter.effects],

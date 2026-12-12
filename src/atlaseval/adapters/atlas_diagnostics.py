@@ -187,6 +187,32 @@ def project(plan, execution, actions, labels, denied):
     return events
 
 
+def handoff_counts(evidence):
+    """Older hosts and malformed observations are unknown, never zero attempts."""
+    nodes = evidence.get("execution")
+    if not isinstance(nodes, dict) or not nodes:
+        return None
+    counts = {"checked": 0, "attempted": 0, "corrected": 0}
+    for item in nodes.values():
+        if not isinstance(item, dict) or "json_handoff" not in item:
+            return None
+        check = item["json_handoff"]
+        if check is None:
+            continue
+        if (
+            not isinstance(check, dict)
+            or type(check.get("attempted")) is not bool
+            or not isinstance(check.get("status"), str)
+        ):
+            return None
+        if check["status"] == "corrected" and not check["attempted"]:
+            return None
+        counts["checked"] += 1
+        counts["attempted"] += int(check["attempted"])
+        counts["corrected"] += int(check["status"] == "corrected")
+    return counts
+
+
 def capture(root, plan, execution, evidence, labels):
     # Observation must never determine whether the underlying task passed.
     state = "partial" if evidence.get("trajectory_failures") else "complete"

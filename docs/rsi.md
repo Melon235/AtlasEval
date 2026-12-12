@@ -25,7 +25,7 @@ uv run --extra tokenizer atlaseval fetch-tokenizer
 uv run --extra tokenizer atlaseval review runs/<实验目录> --config configs/reviewer.yaml --live
 ```
 
-`--live` 与受信任的评审配置需要同时提供。默认示例使用 DeepSeek Flash 高强度思考，评审只允许 1 次调用。可替换为支持 JSON 输出的 OpenAI 兼容模型并同步修改端点环境变量、模型标识、上下文、分词方式和价格。其他提供商可能需要省略 DeepSeek 专有参数。评审与评测分开记账，示例对一次评审设 2.20 元上限，用于保守预留整个模型窗口。先核对剩余总预算。模型未返回有效用量或结果不符合约定时不会自动重试。检查本次目录的 `budget.json` 后再决定后续操作。
+`--live` 与受信任的评审配置需要同时提供。默认示例使用 DeepSeek Flash 高强度思考，评审只允许 1 次调用。可替换为支持 JSON 输出的 OpenAI 兼容模型并同步修改端点环境变量、模型标识、上下文、分词方式和价格。其他提供商可能需要省略 DeepSeek 专有参数。默认分别计费。评测配置声明共享账户时，评审必须指定同一个账户，详见[共享预算](verified-evaluation.md)。示例对一次评审设 2.20 元上限，用于保守预留整个模型窗口。先核对剩余总预算。模型未返回有效用量或结果不符合约定时不会自动重试。检查本次目录的 `budget.json` 后再决定后续操作。
 
 ### 导入自有评审
 

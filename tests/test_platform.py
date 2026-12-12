@@ -138,7 +138,7 @@ def test_plugin_registration(tmp_path, monkeypatch):
     assert "example" not in engine.BACKENDS
 
 
-def test_shards_history_gate(tmp_path):
+def test_shards_history_gate(tmp_path, monkeypatch):
     runner = CliRunner()
     exp = load(CONFIG / "bench.yaml").model_copy(update={"tasks": ["long01", "context02"]})
     parts = [engine.execute(exp, tmp_path, shard=(i, 2)) for i in (1, 2)]
@@ -153,11 +153,18 @@ def test_shards_history_gate(tmp_path):
     worse = exp.model_copy(update={"agents": [Agent(kind="noop", name="reference")]})
     candidate = engine.execute(worse, tmp_path)
     render(candidate)
+    # A different backend with the same label is not a regression measurement.
+    assert (
+        runner.invoke(app, ["compare", str(root), str(candidate), "--max-drop", "0.1"]).exit_code
+        == 2
+    )
+    monkeypatch.setitem(engine.BACKENDS, "fixture", lambda req: Response(req.workspace))
+    candidate = engine.execute(exp, tmp_path)
     assert (
         runner.invoke(app, ["compare", str(root), str(candidate), "--max-drop", "0.1"]).exit_code
         == 1
     )
-    assert len(list(history(tmp_path))) == 5
+    assert len(list(history(tmp_path))) == 6
     grade = other / "trials/t00001/grade.json"
     write_json(grade, {**read_json(grade), "reason": "</script><script>test</script>"})
     page = build(tmp_path).read_text()

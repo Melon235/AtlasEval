@@ -296,6 +296,7 @@ async def run_graph(payload, address, check):
         root / "graph", plan, execution, evidence, labels
     )
     meta.update(
+        json_handoff=diagnostics.handoff_counts(evidence),
         plan_execution_ok=execution.status == "succeeded",
         workers_started=sum(n.first_adapter_request is not None for n in execution.nodes.values()),
         workers_completed=sum(n.status == "completed" for n in execution.nodes.values()),

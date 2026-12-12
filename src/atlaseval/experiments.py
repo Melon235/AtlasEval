@@ -5,6 +5,7 @@ from pathlib import Path
 
 from .domain import Experiment, Grade, Slot
 from .engine import new_id, plan
+from .evidence import check_seal, seal, verify
 from .storage import fingerprint, read_json, snapshot, write_json
 
 
@@ -28,6 +29,10 @@ def combine(roots: list[Path], out: Path):
                 "experiment",
                 "verifier_image",
                 "python_version",
+                "identities",
+                "input_files_sha256",
+                "client_image",
+                "provider_url_digest",
             )
         )
         for m in manifests
@@ -40,6 +45,7 @@ def combine(roots: list[Path], out: Path):
         if any(p.is_symlink() for p in root.rglob("*")):
             raise ValueError("links in shard directory")
         index = m["shard"][0] - 1
+        check_seal(root, m, plan(exp)[index::count])
         for raw in expected[index::count]:
             slot = Slot.model_validate(raw)
             trial = root / "trials" / slot.id
@@ -80,20 +86,46 @@ def combine(roots: list[Path], out: Path):
     with (target / "events.jsonl").open("w") as merged:
         for root in roots:
             merged.write((root / "events.jsonl").read_text())
+    seal(target, read_json(target / "manifest.json"), plan(exp))
     return target
 
 
 def compare(left: Path, right: Path):
-    m, n = (read_json(p / "manifest.json") for p in [left, right])
-    for key in ["tasks", "provider_url_digest", "verifier_image"]:
-        if m.get(key) != n.get(key):
-            raise ValueError("incompatible " + key)
-    for key in ("repetitions", "timeout_seconds", "gateway", "model", "seed", "verifier"):
-        if m["experiment"].get(key) != n["experiment"].get(key):
-            raise ValueError("incompatible " + key)
-    from .report import calculate
+    from .analysis import aggregate
+    from .metrics import summarize
 
-    a, b = (calculate(manifest, path)[2] for manifest, path in ((m, left), (n, right)))
+    m, old_exp, old_grades = verify(left)
+    n, new_exp, new_grades = verify(right)
+    for key in (
+        "tasks",
+        "provider_url_digest",
+        "verifier_image",
+        "client_image",
+        "engine_digest",
+        "python_version",
+        "atlaseval_version",
+        "identities",
+        "input_files_sha256",
+    ):
+        if m[key] != n[key]:
+            raise ValueError("incompatible " + key)
+    # Only the display name of the experiment may differ. Changes to agents or
+    # their options belong in a predeclared study, never a silent name join.
+    for key, value in m["experiment"].items():
+        if key != "name" and value != n["experiment"].get(key):
+            raise ValueError("incompatible " + key)
+
+    def observed(grades):
+        return {
+            (g.receipt.slot.agent, model)
+            for g in grades
+            for model in (g.receipt.telemetry.returned_models or [])
+        }
+
+    if observed(old_grades) != observed(new_grades):
+        raise ValueError("incompatible returned model identities")
+    a = aggregate(old_exp, m, old_grades, summarize(old_exp, old_grades))
+    b = aggregate(new_exp, n, new_grades, summarize(new_exp, new_grades))
     if a["excluded"] or b["excluded"]:
         raise ValueError("cannot compare incomplete experiments")
     delta = {}

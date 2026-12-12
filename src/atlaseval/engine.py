@@ -14,9 +14,11 @@ from functools import partial
 from importlib.metadata import version
 from pathlib import Path
 
-from . import grading, tasks
+from . import grading, sources, tasks
 from .adapters import atlas, fixture, generic, harbor
+from .budget import reserve
 from .domain import Agent, Execution, Experiment, Receipt, Slot, Task
+from .evidence import seal
 from .execution import authorize, dispatch, normalize
 from .gateway import Ledger
 from .ports import Backend, InfrastructureError, InvalidSubmission, Request, Response
@@ -72,6 +74,7 @@ def attempt(
     dest: Path,
     ledger=None,
     backends=None,
+    tree: sources.Tree | None = None,
 ) -> Receipt:
     files = None
     service = {}
@@ -90,6 +93,7 @@ def attempt(
                 exp.timeout_seconds,
                 exp.model,
                 task.id,
+                source_root=tree.export(scratch / "source") if tree else None,
                 new_paths=tuple(n for n in task.allowed if not (work / n).exists()),
                 write_paths=tuple(task.allowed),
                 key_env=exp.gateway.key_env if exp.gateway else "DEEPSEEK_API_KEY",
@@ -162,6 +166,7 @@ def execute(
         from .execution import probe_docker
 
         probe_docker(exp)
+    trees, identities = sources.prepare(exp, allow_command)
     ledger = Ledger(exp.gateway) if exp.gateway else None
     root = out.resolve() / f"{exp.name}-{new_id()}"
     root.mkdir(parents=True, mode=0o700)
@@ -172,7 +177,9 @@ def execute(
     if exp.study:
         exp.study.check_split({t: task.problem for t, task in suite.items()})
     manifest = {
-        "schema": 2,
+        "schema": 3,
+        "identities": identities,
+        "input_files_sha256": {t: fingerprint(snapshot(seed)) for t, seed in seeds.items()},
         "client_image": os.environ.get("ATLAS_EVAL_CLIENT_IMAGE")
         if any(a.kind in {"qwen", "kimi"} for a in exp.agents)
         else None,
@@ -206,7 +213,9 @@ def execute(
         task, agent, seed = suite[slot.task], agents[slot.agent], seeds[slot.task]
         dest = root / "trials" / slot.id
         event(root, "started", slot)
-        receipt = attempt(slot, exp, task, agent, seed, dest, ledger, backends)
+        receipt = attempt(
+            slot, exp, task, agent, seed, dest, ledger, backends, trees.get(agent.name)
+        )
         write_json(dest / "receipt.json", receipt)
         event(root, "executed", slot, status=receipt.execution)
         grade = grading.score(
@@ -217,19 +226,23 @@ def execute(
         event(root, "scored", slot, verdict=grade.verdict)
 
     selected = slots[index - 1 :: count]
-    with ThreadPoolExecutor(max_workers=exp.jobs) as pool:
-        list(pool.map(run_slot, selected))
+    with reserve(ledger, root.name) as reservation:
+        with ThreadPoolExecutor(max_workers=exp.jobs) as pool:
+            list(pool.map(run_slot, selected))
     if ledger:
         write_json(
             root / "budget.json",
             {
                 "spent_estimate": ledger.spent,
+                "budget_account": ledger.config.budget_account,
+                "reservation_id": reservation,
                 "currency": ledger.config.currency,
                 "unsettled": ledger.held,
                 "uncertain": ledger.uncertain,
                 "limit": ledger.config.run_cost,
             },
         )
+    seal(root, manifest, selected)
     return root
 
 

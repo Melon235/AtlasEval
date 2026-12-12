@@ -32,12 +32,15 @@ class GatewayConfig(Record):
     reasoning_effort: Literal["low", "high", "max"] | None = None
     token_estimator: Literal["bytes", "deepseek-v4"] = "bytes"
     run_cost: float | None = Field(None, gt=0)
+    budget_account: Name | None = None
     context_window: int = Field(1048576, gt=0)
     bind: str = "127.0.0.1"
     docker_host: str = Field(default="host.docker.internal", pattern="^[a-zA-Z0-9.-]+$")
 
     @model_validator(mode="after")
     def validate_effort(self):
+        if self.budget_account and self.run_cost is None:
+            raise ValueError("shared budgets require a run_cost reservation")
         if self.reasoning_effort and self.thinking != "enabled":
             raise ValueError("reasoning_effort requires thinking: enabled")
         return self
@@ -70,7 +73,7 @@ class Assertion(Record):
     path: str = "answer.txt"
     op: Literal["equal", "contains", "json", "subset", "sha256", "exists", "number"] = "equal"
     expected: JsonValue = None
-    tolerance: float = Field(0, ge=0)
+    tolerance: float = Field(0.0, ge=0)
 
     @field_validator("path")
     @classmethod
@@ -94,7 +97,15 @@ class Case(Record):
         return value
 
 
+class GitSource(Record):
+    """Trusted local commit. No checkout mutation or network resolution."""
+
+    repo_env: str = Field(pattern=r"^[A-Z_][A-Z_0-9]*$")
+    commit: str = Field(pattern=r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")
+
+
 class Agent(Record):
+    source: GitSource | None = None
     name: Name
     kind: Name
     command: list[str] = Field(default_factory=list)
@@ -106,6 +117,18 @@ class Agent(Record):
 
     @model_validator(mode="after")
     def contract(self):
+        if self.source:
+            if self.kind not in {"command", "atlas", "atlas-offline"}:
+                raise ValueError("Git sources require command or Atlas")
+            if self.kind == "command":
+                idx = int(self.command[:1] == ["{python}"])
+                if len(self.command) <= idx or not self.command[idx].startswith("{source}/"):
+                    raise ValueError(
+                        "Git command must run {source}/entry or {python} {source}/entry"
+                    )
+                relative(self.command[idx][len("{source}/") :])
+        elif self.kind == "command" and any("{source}" in x for x in self.command):
+            raise ValueError("missing Git source")
         if self.mode == "planned_dag" and self.kind != "atlas":
             raise ValueError("planned_dag requires the live Atlas host")
         if bool(self.command) != (self.kind == "command"):
@@ -187,7 +210,7 @@ class PairedStudy(Record):
 
     baseline: Name
     candidates: list[Name] = Field(min_length=1)
-    holdout_tasks: list[Name] = Field(min_length=1)
+    holdout_tasks: list[Name]
 
     def check(self, agents, tasks):
         by_name = {a.name: a for a in agents}
@@ -203,10 +226,11 @@ class PairedStudy(Record):
         base = by_name[self.baseline]
         for name in self.candidates:
             agent = by_name[name]
-            omit = {"name", "series", "options"}
+            omit = {"name", "series", "options", "source"}
             if base.model_dump(exclude=omit) != agent.model_dump(exclude=omit):
                 raise ValueError("candidate identity, mode or controls differ")
-            self.factor(base, agent)
+            if self.factor(base, agent) != "source.commit" and not self.holdout_tasks:
+                raise ValueError("study needs holdout tasks for option comparisons")
 
     def check_split(self, problems: dict[str, str]):
         held = set(self.holdout_tasks)
@@ -228,6 +252,15 @@ class PairedStudy(Record):
             for k in a.keys() | b.keys()
             if k not in a or k not in b or type(a[k]) is not type(b[k]) or a[k] != b[k]
         ]
+        if base.source != candidate.source:
+            if (
+                not base.source
+                or not candidate.source
+                or base.source.repo_env != candidate.source.repo_env
+                or changed
+            ):
+                raise ValueError("only the commit may vary in a Git study")
+            return "source.commit"
         if len(changed) != 1:
             raise ValueError("each candidate must change exactly one option")
         return changed[0]
@@ -382,6 +415,9 @@ class Telemetry(Record):
     plan_schema_valid: bool | None = None
     writer_targets_without_read: int | None = Field(None, ge=0)
     plan_execution_ok: bool | None = None
+    json_handoff: (
+        dict[Literal["checked", "attempted", "corrected"], Annotated[int, Field(ge=0)]] | None
+    ) = None
     graph_observation: Literal["complete", "partial", "unavailable"] | None = None
     graph_rejection: (
         Literal[

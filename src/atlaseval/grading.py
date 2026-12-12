@@ -184,7 +184,7 @@ def score(
             )
             checks["mode_files"] = set(changed) == expected
         meta.update(checks=checks)
-        bad = [n for n, passed in checks.items() if not passed]
+        bad = sorted(n for n, passed in checks.items() if not passed)
         if bad:
             return finish(Verdict.FAIL, "failed: " + ", ".join(bad), Verdict.FAIL)
         if forbidden:

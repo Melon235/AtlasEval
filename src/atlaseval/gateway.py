@@ -67,6 +67,7 @@ class Meter:
         self.effects = []
         self.operations = []
         self.returned = set()
+        self.request_profiles = set()
         self.tokens = self.pending = 0
         self.cost = self.held = 0.0
         self.blocked = None
@@ -172,6 +173,18 @@ class Meter:
         requested = cap
         queued = None
         with self.ledger.settled:
+            self.request_profiles.add(
+                fingerprint(
+                    {
+                        "system": [
+                            m
+                            for m in messages
+                            if isinstance(m, dict) and m.get("role") in ("system", "developer")
+                        ],
+                        "tools": body.get("tools"),
+                    }
+                )
+            )
             while True:
                 remaining = None
                 cap = requested

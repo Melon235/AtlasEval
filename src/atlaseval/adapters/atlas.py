@@ -101,8 +101,51 @@ def probe_exports(exp):
     return {key: counts for key, counts in result.items() if any(counts.values())}
 
 
+_PINNED_ATLAS = """
+import pathlib, runpy, sys
+src = pathlib.Path(sys.argv.pop(1))
+host = sys.argv.pop(1)
+sys.path.insert(0, str(src))
+import atlasos
+if pathlib.Path(atlasos.__file__).resolve() != src / "atlasos" / "__init__.py":
+    raise ImportError("Atlas import did not resolve to selected snapshot")
+if host:
+    sys.path.insert(0, str(pathlib.Path(host).parent))
+    runpy.run_path(host, run_name="__main__")
+else:
+    runpy.run_module("atlasos.app.cli", run_name="__main__", alter_sys=True)
+"""
+
+
+def _pinned_env(env):
+    # Pinned hosts get a temporary gateway credential, never unrelated host secrets.
+    allowed = {
+        "PATH",
+        "HOME",
+        "SYSTEMROOT",
+        "LANG",
+        "LC_ALL",
+        "NO_PROXY",
+        "no_proxy",
+        "OPEN_SANDBOX_ENDPOINT",
+        "OPEN_SANDBOX_API_KEY",
+        "ATLASOS_SANDBOX_IMAGE",
+        "DEEPSEEK_API_KEY",
+        "DEEPSEEK_BASE_URL",
+        "DEEPSEEK_MODEL",
+        "ATLASOS_WORKSPACE_ROOTS",
+    }
+    return {k: v for k, v in env.items() if k in allowed}
+
+
+def pinned_python(req, host=""):
+    return [host_python(), "-I", "-B", "-c", _PINNED_ATLAS, str(req.source_root / "src"), host]
+
+
 def host_call(req: Request, root: Path, env: dict, *, check=False):
     args = [host_python(), str(Path(__file__).with_name("atlas_host.py"))]
+    if req.source_root:
+        args = pinned_python(req, args[1])
     if check:
         args.append("--check")
         env.update(
@@ -121,6 +164,8 @@ def host_call(req: Request, root: Path, env: dict, *, check=False):
         "timeout": req.timeout,
         **req.agent.options,
     }
+    if req.source_root:
+        env = _pinned_env(env)
     return invoke(args, req.scratch, req.timeout, env, json.dumps(payload).encode())
 
 
@@ -210,6 +255,8 @@ def run(req: Request) -> Response:
     ]
     if scripted:
         argv.append("--no-sandbox")
+        if req.source_root:
+            argv = [*pinned_python(req), *argv[1:]]
     env = {**os.environ, "ATLASOS_WORKSPACE_ROOTS": str(req.workspace.parent)}
     if req.base_url or not req.agent.live:
         env.pop(req.key_env, None)
@@ -226,6 +273,9 @@ def run(req: Request) -> Response:
     else:
         if req.agent.mode == "planned_dag":
             raise InfrastructureError("planned_dag requires the metered host")
+        if req.source_root:
+            env = _pinned_env(env)
+            env.pop("OPEN_SANDBOX_API_KEY", None)
         code, raw = invoke(argv, req.scratch, req.timeout, env)
     try:
         data = json.loads(raw)
