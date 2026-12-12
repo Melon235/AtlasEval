@@ -8,6 +8,11 @@ import shutil
 import subprocess
 from pathlib import Path
 
+if __package__:
+    from . import atlas_diagnostics as diagnostics
+else:  # atlas_host.py runs inside the separate AtlasRuntime interpreter.
+    import atlas_diagnostics as diagnostics
+
 READ_ONLY_HINT = (
     "For a read_only workspace_intent, declare files to read only in read_paths. "
     "Leave paths empty because it grants write access. Only a write_paths node may "
@@ -177,10 +182,13 @@ async def run_graph(payload, address, check):
         protected_paths=tuple(sorted(set(names) - set(writes))),
     )
 
-    def adapter(_agent):
-        return DeepSeekAdapter.from_env(
+    labels = {}
+
+    def adapter(node):
+        worker = DeepSeekAdapter.from_env(
             env=os.environ, model=model, max_retries=0, require_reported_usage=True
         )
+        return diagnostics.ObservedWorker(worker, node, labels)
 
     meta = {"staged_outputs": list(outputs), "planner_attempts": 0, "planner_hint_sent": False}
 
@@ -265,6 +273,7 @@ async def run_graph(payload, address, check):
     except TimeoutError:
         return {**result, "failure": "DEADLINE"}
     except PlanError as error:
+        meta["graph_rejection"] = diagnostics.rejection(error)
         report = getattr(error, "report", None)
         if report is not None:
             meta["plan_error_fields"] = safe_fields(d.field_path for d in report.diagnostics)
@@ -283,6 +292,9 @@ async def run_graph(payload, address, check):
     ):
         raise ValueError("graph evidence mismatch")
     result["sandbox"] = evidence["sandbox"]
+    result["observations"], meta["graph_observation"] = diagnostics.capture(
+        root / "graph", plan, execution, evidence, labels
+    )
     meta.update(
         plan_execution_ok=execution.status == "succeeded",
         workers_started=sum(n.first_adapter_request is not None for n in execution.nodes.values()),

@@ -116,6 +116,14 @@ def normalize(slot, req, response, duration):
     )
     result = [root]
     for index, span in enumerate(req.spans):
+        # Bridge-local graph identifiers are scoped to one trial.
+        if span.source == "atlas-dag":
+            span = span.model_copy(
+                update={
+                    "span_id": f"{slot.id}.{span.span_id}",
+                    "parent": f"{slot.id}.{span.parent}" if span.parent else slot.id,
+                }
+            )
         result.append(
             span.model_copy(
                 update={

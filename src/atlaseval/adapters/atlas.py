@@ -6,7 +6,7 @@ import re
 import shutil
 from pathlib import Path
 
-from ..domain import Execution, Telemetry
+from ..domain import Execution, Span, Telemetry
 from ..ports import InfrastructureError, Request, Response
 from ..storage import read_json
 from .process import invoke
@@ -78,6 +78,27 @@ def host_call(req: Request, root: Path, env: dict, *, check=False):
     return invoke(args, req.scratch, req.timeout, env, json.dumps(payload).encode())
 
 
+def graph_spans(events):
+    """Build a worker tree, preserving Host action order within the run."""
+    for idx, item in enumerate(events, 1):
+        node = item["node"]
+        worker = item["kind"] == "worker"
+        known = (
+            {"reader", "writer", "final"} if worker else {"file_read", "file_write", "file_edit"}
+        )
+        yield Span(
+            kind="worker" if worker else "tool",
+            source="atlas-dag",
+            span_id=f"n{node}" if worker else f"a{idx}",
+            parent=None if worker else f"n{node}",
+            name=item["name"] if item["name"] in known else "other",
+            status=item["status"],
+            node_index=node,
+            diagnostic_code=item["code"],
+            recovered=item.get("recovered"),
+        )
+
+
 def graph_response(req: Request, root: Path, data: dict) -> Response:
     if data.get("mode") != "planned_dag" or data.get("model") != req.model:
         raise InfrastructureError("Atlas graph identity mismatch")
@@ -93,6 +114,8 @@ def graph_response(req: Request, root: Path, data: dict) -> Response:
             "tool_calls": len(tools) if tools is not None else None,
         }
     )
+    if data.get("observations"):
+        req.spans.extend(graph_spans(data["observations"]))
     if data.get("status") != "COMPLETED":
         reason = str(data.get("failure", ""))
         if not re.fullmatch("[A-Z0-9_]{1,80}", reason):

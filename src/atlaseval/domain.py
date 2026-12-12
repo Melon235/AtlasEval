@@ -382,6 +382,19 @@ class Telemetry(Record):
     plan_schema_valid: bool | None = None
     writer_targets_without_read: int | None = Field(None, ge=0)
     plan_execution_ok: bool | None = None
+    graph_observation: Literal["complete", "partial", "unavailable"] | None = None
+    graph_rejection: (
+        Literal[
+            "PROFILE_SCOPE",
+            "WRITER_SCOPE",
+            "NO_MUTATION_TOOL",
+            "PROFILE_TOOLS",
+            "WRITER_PATHS",
+            "UNTRACKED_TARGET",
+            "INEXACT_PATH",
+        ]
+        | None
+    ) = None
     plan_error_fields: list[str] | None = None
     planned_nodes: int | None = Field(None, ge=0)
     plan_edges: int | None = Field(None, ge=0)
@@ -396,6 +409,40 @@ class Span(Record):
     span_id: str = ""
     parent: str | None = None
     source: str = "adapter"
+    node_index: int | None = Field(None, ge=1)
+    diagnostic_code: (
+        Literal[
+            "OK",
+            "UNKNOWN",
+            "INVALID_ARGUMENT",
+            "GRAPH_SCOPE_DENIED",
+            "GRAPH_TOOL_NOT_GRANTED",
+            "POLICY_DENIED",
+            "READ_OFFSET_RANGE",
+            "READ_BACKEND",
+            "WRITE_BACKEND",
+            "EDIT_NO_MATCH",
+            "EDIT_AMBIGUOUS",
+            "INTERRUPTED",
+            "TOOL_ERROR",
+            "EFFECT_UNCERTAIN",
+            "MISSING_REQUIRED_CONTEXT",
+            "CONTEXT_DENIED",
+            "CONTEXT_SCOPE_MISMATCH",
+            "CONTEXT_INVALID",
+            "CONTEXT_CORRUPT",
+            "BLOCKED_DEPENDENCY",
+            "GRAPH_TOOL_FAILED",
+            "GRAPH_WORKER_TIMEOUT",
+            "GRAPH_WRITE_MISSING",
+            "BUDGET_EXHAUSTED",
+            "PROVIDER_FAILURE",
+            "PROVIDER_USAGE_UNKNOWN",
+            "TASK_EXECUTION_FAILED",
+        ]
+        | None
+    ) = None
+    recovered: bool | None = None
     time_ms: int | None = Field(None, ge=0)
     duration_ms: int | None = Field(None, ge=0)
     status: Literal["ok", "error", "denied", "invalid", "unknown", "fault", "retry"] = "unknown"
