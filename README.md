@@ -2,13 +2,13 @@
 
 AtlasEval 是面向完整 Agent 的评测框架。提供任务、工作区和受控服务，记录 Agent 的模型调用、工具操作与委派，独立验证最终产物和可观测副作用。可以比较多个 Agent，也可以对同一个 Agent 的版本、并发度和重试策略做回归测试。
 
-**0.4.0** 支持 AtlasRuntime、Qwen Code、Kimi Code、外部命令、HTTP 服务和 Python 插件。Harbor 负责部分 Agent 的执行环境，AtlasEval 负责实验设计、证据、判分和统计。
+**0.5.0** 支持 AtlasRuntime、Qwen Code、Kimi Code、外部命令、HTTP 服务和 Python 插件。Harbor 负责部分 Agent 的执行环境，AtlasEval 负责实验设计、证据、判分和统计。
 
 [使用指南](docs/guide.md) · [配对实验](docs/study.md) · [LLM 评审与 Agent RSI](docs/rsi.md) · [设计草案](docs/design.md) · [框架调研与源码索引](docs/research.md) · [实验协议](docs/protocol.md) · [接入与扩展](docs/integration.md) · [第三方来源](THIRD_PARTY.md)
 
-## 当前设计
+## PlanDAG 写节点授权复验
 
-[P0 设计提案](docs/p0.md) 说明如何验证 PlanDAG 写节点的读写授权提示，包含 20 道题、3 个组、3 轮的配对方案。[实验规格](docs/p0-study.yaml) 仅用于离线设计检查，尚未接入真实执行。
+[P0 设计提案](docs/p0.md) 说明如何验证 PlanDAG 写节点的读写授权提示，包含 20 道题、3 个组、3 轮的配对方案。[实验规格](docs/p0-study.yaml) 保留原始设计，正式运行使用 [p0.yaml](configs/p0.yaml)。15 道留出题通过本机私有题集加载。详见[执行和复核](docs/p0-run.md)。
 
 ## 验证 Agent 的一项改动
 
