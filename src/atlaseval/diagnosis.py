@@ -149,6 +149,7 @@ def inspect_grade(grade, agent):
             "invalid worker handoff": ("context", "CONTEXT_INVALID"),
             "tool unavailable": ("tool", "TOOL_UNAVAILABLE"),
             "write unconfirmed": ("delivery", "WRITE_UNCONFIRMED"),
+            "write verification failed": ("delivery", "WRITE_VERIFICATION_FAILED"),
         }.get(r.note, (stage, code))
     events = _events(r, graph)
     tools = [e for e in events if e["kind"] in {"tool", "write"}]

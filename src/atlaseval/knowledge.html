@@ -1,0 +1,284 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>AtlasEval · 评测分析</title>
+<style>
+:root{--ink:#142f42;--dim:#566d80;--muted:#718293;--edge:#dce5ec;--sea:#006b5e;--green:#098673;--mist:#e3f5ee;--warm:#fff1e1;--rust:#984119;--paper:#f3f6f9;--blue:#325da4}
+*{box-sizing:border-box}
+body{background:var(--paper);color:var(--ink);font:14px/1.6 system-ui,"Noto Sans CJK SC",sans-serif;font-variant-numeric:tabular-nums;margin:0}
+h1,h2,h3,p{margin:0}h1,h2,h3,.item,b,p{overflow-wrap:anywhere}
+h1{font-size:28px;line-height:1.35;letter-spacing:-.6px}h2{font-size:18px}h3{font-size:15px}
+button,input,select{background:white;color:inherit;border:1px solid #cfdce5;border-radius:8px;padding:7px 12px;font:inherit;min-width:0}
+button,select{cursor:pointer}button:hover,select:hover{border-color:var(--green);color:var(--sea)}
+a{color:var(--sea);text-underline-offset:4px}small,.note{color:var(--dim);font-size:12px}
+:focus-visible{outline:3px solid #419bd5;outline-offset:-2px}
+.wrap{max-width:1370px;margin:0 auto;padding:0 clamp(16px,4vw,55px)}
+header{background:#102c3c;color:#f4fafc}
+.top,.flex,.hero,.bar,.brand,.navigation,.pill,.tools,.details,.line,.num,.filters{display:flex;align-items:center;gap:12px}
+.top{min-height:62px}.brand{font-weight:700;font-size:20px;letter-spacing:-.6px;gap:9px}
+.brand svg{width:28px;height:28px}.product{margin-left:8px;border-left:1px solid #4b6170;padding-left:20px;color:#cddde9}
+#integrity{margin-left:auto;font-size:12px;color:#a2eed7}
+#integrity.old{color:#ffdaa2}
+#help{font-size:12px;border-color:#466070;color:#dce8ee;background:transparent}
+.hero,.bar{justify-content:space-between}.hero{padding:26px 0;gap:20px}
+.eyebrow{font-size:11px;font-weight:650;letter-spacing:1.6px;text-transform:uppercase;color:var(--sea);margin-bottom:4px}
+#caption{margin-top:6px;color:var(--dim);font-size:13px}
+.numbers{display:flex;align-items:center;gap:26px;flex-shrink:0}.num{flex-direction:column;align-items:start;gap:1px}
+.num+.num{border-left:1px solid #d5dee6;padding-left:24px}.num b{font:600 25px/1.25 ui-monospace,monospace;letter-spacing:-1px}
+.navigation{gap:24px;overflow-x:auto;scrollbar-width:thin;border-bottom:1px solid #cfdce4}
+.navigation button{background:none;white-space:nowrap;border:0;border-radius:0;border-bottom:3px solid transparent;padding:10px 3px 12px;color:var(--dim);font-weight:550}
+.navigation button[aria-pressed=true]{border-color:var(--green);color:var(--sea)}
+.navigation button:hover{color:var(--sea)}
+#view{margin-top:18px}
+.panel,.item{background:#fff;border:1px solid var(--edge);border-radius:13px;box-shadow:0 2px 4px #1b395604;margin-bottom:16px;min-width:0}
+.panel{overflow:hidden}.pad,.item{padding:18px 22px}
+.bar{padding:18px 22px;align-items:flex-start;flex-wrap:wrap}
+.bar p{margin-top:3px;font-size:13px;color:var(--dim)}
+.pill{display:inline-flex;gap:6px;white-space:nowrap;background:#edf2f6;color:var(--dim);border-radius:6px;padding:3px 9px;font-size:12px;font-weight:550;max-width:100%}
+.pass,.fact,.paired,.aligned{color:var(--sea);background:var(--mist)}
+.fail,.blocked,.different{color:var(--rust);background:var(--warm)}
+.hypothesis,.limited,.descriptive{color:#805218;background:#fff5d9}
+.recommendation,.pattern{color:var(--blue);background:#eaf1ff}
+.scroll{overflow:auto;scrollbar-width:thin;scrollbar-color:#a8bec8 transparent}
+table{width:100%;border-collapse:separate;border-spacing:0;text-align:left;line-height:1.45}
+td,th{background:white;padding:12px 20px;border-top:1px solid #e5ecf1;vertical-align:middle}
+th{background:#f8fafc;color:var(--dim);font-weight:600;font-size:13px}
+tbody tr:hover td{background:#fbfdfd}.matrix th:first-child,.matrix td:first-child{position:sticky;left:0;z-index:1}
+.matrix th{min-width:190px;overflow-wrap:anywhere}.matrix th:first-child{width:29%;min-width:238px}
+.matrix td,.matrix th{padding:10px 20px}.matrix td+td,.matrix th+th{border-left:1px solid #edf1f5}
+.matrix small,th small,.caption{display:block;font-weight:400;margin-top:3px}
+.matrix td:first-child b{font-size:14px;font-weight:600}.matrix th:not(:first-child){font-size:15px;color:var(--ink)}
+.matrix th small{font-size:12px}
+.metric{width:100%;padding:3px 0;border:none;background:none;display:block;text-align:left;border-radius:3px}
+.metric:hover{text-decoration:underline;text-underline-offset:4px}
+.line{justify-content:space-between;gap:8px}.line b{font:600 16px ui-monospace,monospace}.line small{margin:0;white-space:nowrap}
+.track{display:block;height:5px;border-radius:5px;margin-top:9px;background:#e7eef1}
+.track i{display:block;background:#218779;height:100%;border-radius:inherit}
+.track i.alt{background:#5277ba}.track i.third{background:#8765a1}
+.nil{color:#738698;display:flex;align-items:center;justify-content:space-between;font-size:13px}
+.legend{padding:12px 20px;border-top:1px solid var(--edge);color:var(--dim);font-size:12px;background:#fcfdff}
+.pairs,.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(425px,100%),1fr));gap:16px;margin-bottom:16px}
+.pairs .panel,.cards .item{margin:0}
+.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;padding:0 22px 16px}
+.stats b{display:block;font-size:19px}.checks td{padding-block:9px}.checks th:first-child{min-width:124px}.checks small{font-size:12px}
+.disclosure{padding:14px 22px;color:var(--dim);font-size:13px;border-top:1px solid var(--edge)}
+.disclosure summary{cursor:pointer;color:var(--sea)}.disclosure p{margin:8px 0}
+.filters,.tools{flex-wrap:wrap;gap:8px}.filters{margin:15px 0}.filters>*{max-width:100%;font-size:13px}.filters input{flex:1;min-width:min(180px,100%)}
+.tools{margin-top:14px}.tools button{padding:4px 9px;color:var(--sea);font-size:12px}
+.item{display:flex;flex-direction:column;gap:12px}.item .tools{margin-top:auto}.item .flex{flex-wrap:wrap}
+.item p{font-size:15px;line-height:1.8}.item small{font-size:12px}.item .pill+strong{font-size:14px}
+.item code,code,.mono{font:12px ui-monospace,monospace;color:var(--dim);overflow-wrap:anywhere}
+.trial td{white-space:nowrap}.trial button{font:13px ui-monospace,monospace;color:var(--sea);padding:4px 8px}
+.dialogtop{display:flex;align-items:start;justify-content:space-between;gap:12px;margin-bottom:14px}
+dialog{width:min(770px,94vw);max-height:86dvh;border:none;border-radius:15px;padding:24px;color:var(--ink)}
+dialog::backdrop{background:#0f283e88}
+dialog p{margin:10px 0;color:var(--dim)}dialog button{white-space:nowrap}.mini{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.mini div{background:var(--paper);padding:12px;border-radius:7px}.mini b{display:block}.empty{padding:35px;text-align:center;color:var(--dim)}
+footer{padding-bottom:30px}footer .flex{flex-wrap:wrap;gap:10px 18px;font-size:13px}footer p{margin-top:14px}
+@media(max-width:910px){.hero{align-items:start;flex-direction:column;gap:16px}.numbers{width:100%;gap:16px}.num+.num{padding-left:16px}.matrix td,.matrix th{padding:10px 14px}.matrix th{min-width:160px}.navigation{gap:16px}}
+@media(max-width:620px){.product{display:none}.top{gap:8px;height:55px}.brand{font-size:17px;gap:6px}.brand svg{width:23px}#help{padding:4px 8px}#integrity{font-size:11px}.hero{padding:16px 0;gap:12px}h1{font-size:23px}.num b{font-size:20px}.numbers{justify-content:space-between;gap:6px}.num+.num{padding-left:8px}.num small{font-size:11px}.matrix th:first-child{min-width:93px}.matrix th{min-width:109px}.matrix td,.matrix th{padding:10px 7px}.line{gap:4px;flex-wrap:wrap}.matrix{table-layout:fixed;min-width:var(--min-matrix)}.matrix td:first-child small{display:none}.matrix th:not(:first-child){font-size:13px}.matrix th small,.line small{font-size:11px}.nil{font-size:11px}.line b{font-size:14px}.bar,.pad,.item{padding:14px}.navigation{gap:14px}.navigation button{font-size:13px;padding-bottom:9px}.stats{padding:0 14px 12px}.checks td,.checks th{padding:9px 11px}.legend{padding:12px 14px}dialog{padding:16px}.filters select{flex:1;min-width:105px}.mini{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<header><div class="wrap top"><div class="brand"><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M2 28 15 4h3l13 24h-6L16.5 12 8 28Z" fill="#62dfbc"/><path d="M12 28 16.5 19 21 28Z" fill="white"/></svg>AtlasEval</div><div class="product">评测分析</div>
+<span id="integrity"></span><button id="help">读图说明</button></div></header>
+<main class="wrap">
+<div class="hero"><div><div class="eyebrow">Evaluation report · 0.9</div><h1 id="experiment"></h1><p id="caption"></p></div><div class="numbers" id="numbers"></div></div>
+<nav class="navigation" id="nav" aria-label="切换报告"></nav>
+<div id="view"></div>
+<footer><div class="flex"><a href="README.md">知识文档</a><a href="knowledge.jsonl">知识 JSONL</a><a href="process.jsonl">过程 JSONL</a><a href="evidence-index.json">证据索引</a><a href="summary.json">完整指标</a></div><p id="digest" class="mono"></p></footer></main>
+<dialog id="dialog"><div class="dialogtop"><h2 id="title"></h2><button id="close">关闭</button></div><div id="body"></div></dialog>
+<script id="payload" type="application/json">__KNOWLEDGE_DATA__</script>
+<script>
+'use strict';
+const $=id=>document.getElementById(id);
+const {summary:s,rows,claims,dimensions,indicators,checks,guide,labels,modes,types,status:integrity,notes}=JSON.parse($('payload').textContent);
+const agents=Object.keys(s.agents),audit=s.fairness,view=$('view'),dialog=$('dialog');
+const verdicts={pass:'通过',fail:'失败',unknown:'未知'};
+const index=new Map(rows.map(r=>[r.id,r]));
+const tabLabels={profile:'能力画像',process:'过程指标',fairness:'公平性',knowledge:'知识记录',trials:'试次证据'};
+function el(tag,text,cls){
+ const p=document.createElement(tag);
+ if(text!=null)p.textContent=text;
+ if(cls)p.className=cls;
+ return p;
+}
+function btn(label,fn,cls){const b=el('button',label,cls);b.onclick=fn;return b}
+function group(cls,...children){const div=el('div',null,cls);div.append(...children);return div}
+function pill(text,key){return el('span',text,'pill '+key)}
+function fmt(n,unit='ratio'){
+ if(n==null)return '—';
+ if(unit==='ratio')return (100*n).toFixed(1)+'%';
+ if(unit==='currency')return n.toFixed(8)+' '+(s.currency||'');
+ return n.toLocaleString('zh-CN',{maximumFractionDigits:2});
+}
+function unitName(u){return u==='ratio'?'比例':u==='currency'?(s.currency||'无计量'):u}
+function head(title,caption,badge){
+ const top=group('bar',group('',el('h2',title),el('p',caption)));
+ if(badge)top.append(badge);
+ return top;
+}
+function table(names,cls){
+ const tbl=el('table',null,cls),top=tbl.createTHead().insertRow();
+ for(const name of names){const th=el('th');th.append(name);top.append(th)}
+ if(cls==='matrix')tbl.style.setProperty('--min-matrix',(94+(names.length-1)*112)+'px');
+ const body=tbl.createTBody();
+ function add(...items){const tr=body.insertRow();for(const item of items)tr.insertCell().append(item)}
+ return [group('scroll',tbl),add];
+}
+function popup(title,...children){
+ $('title').textContent=title;$('body').replaceChildren(...children);
+ if(!dialog.open)dialog.showModal();dialog.scrollTop=0;
+}
+$('close').onclick=()=>dialog.close();
+dialog.onclose=()=>$('body').replaceChildren();
+$('help').onclick=()=>popup('读图说明',...notes.map(n=>el('p',n)),el('p','同一问题的重复轮次不会增加独立问题数。差值以右侧减左侧计算。受控异常下的表现只适用于相应故障条件。'),
+ el('p','回查只衡量网关写入后的状态读取。成功后同参重复调用可能是合理校验。重试开销只计算相同网关请求的后续重试。'),
+ el('p','点击指标可以查看对应的试次和证据摘要。工具结果未知与仅有自报的记录分开统计。'));
+$('experiment').textContent=s.experiment;
+$('integrity').textContent=integrity;
+if(s.integrity==='legacy')$('integrity').className='old';
+$('caption').textContent=agents.length+' 个组 · '+audit.tasks+' 道题 · 每题 '+audit.repetitions+' 轮'+(s.provider==='offline'?' · 离线模拟计量':'')+(s.anonymous?' · 匿名标签':'');
+$('digest').textContent='证据摘要 SHA-256  '+s.evidence_sha256;
+for(const [label,value] of [['计划试次',s.trials],['通过',rows.filter(r=>r.verdict==='pass').length],['失败',rows.filter(r=>r.verdict==='fail').length],['未知',s.unknown],['知识记录',claims.length]]){
+ $('numbers').append(group('num',el('small',label),el('b',value)));
+}
+function trace(r){
+ const mini=group('mini');
+ for(const [k,[name,unit]] of Object.entries(indicators)){
+   mini.append(group('',el('small',name+' · '+unitName(unit)),el('b',fmt(r.measures[k],unit))));
+ }
+ popup(r.id+'  /  '+r.agent+'  /  '+r.task,
+ group('flex',pill(verdicts[r.verdict],r.verdict),el('code',r.code)),
+ el('p',modes[r.mode]+' · 第 '+r.repeat+' 轮 · 工具结果已知 '+r.known_tools+' / '+r.observed_tools+' · 另有自报 '+r.reported_tools+' 条'),
+ ...r.faults.map(f=>el('p',f.target+' · '+f.effect+' @'+f.at+' · '+({triggered:'已触发',unknown:'无法确认',missed:'未触发'})[f.state]+(f.event?' · #'+f.event:''))),
+ mini,el('p','AgentTrace 关联事件 '+r.events.map(x=>'#'+x).join('、')),el('code','原判摘要 '+r.grade_sha256));
+}
+function list(items){
+ const [box,add]=table(['编号','组别','任务','轮次','判定','诊断代码','干预条件','Token'],'trial');
+ for(const r of items)add(btn(r.id,()=>trace(r)),r.agent,r.task,String(r.repeat),pill(verdicts[r.verdict],r.verdict),el('code',r.code),modes[r.mode],fmt(r.measures.tokens,'Token'));
+ return box;
+}
+function inspect(name,key,metric,label,desc){
+ popup(name+' · '+label,el('p',desc),el('p','有效试次 '+metric.n+' / '+metric.total+' · 覆盖率 '+fmt(metric.coverage)+' · 涉及 '+metric.problems+' 个问题'),
+ list(metric.refs.map(id=>index.get(id))));
+}
+function matrix(profile){
+ const fields=profile?dimensions:indicators;
+ const heading=profile?'能力画像':'过程指标';
+ const caption=profile?'每行展示一项可观测能力，点击数值可核对对应试次。':'按问题等权汇总。重试与首次进展仅计网关可观察的事件。';
+ const heads=agents.map(name=>{
+   const a=s.agents[name];
+   const text=profile?'通过 '+a.passed+' / '+a.trials:'工具结果已知 '+a.known_tools+' / '+a.observed_tools;
+   return group('',el('b',name),el('small',text));
+ });
+ const [box,add]=table(['指标与口径',...heads],'matrix');
+ for(const [key,[label,note]] of Object.entries(fields)){
+   const unit=profile?(key==='efficiency'?'Token':'ratio'):note;
+   const desc=profile?note:unitName(unit);
+   const heading=group('',el('b',label),el('small',desc));
+   const cells=agents.map((name,i)=>{
+     const m=s.agents[name][profile?'profile':'process'][key];
+     if(m.value==null){
+       const missing=m.basis?.length>1?'口径混合':m.n?'不可计算':'无证据';
+       return group('nil',el('span','—'),el('small',missing));
+     }
+     const b=btn('',()=>inspect(name,key,m,label,desc),'metric');
+     b.title=label+' · '+desc+' · 覆盖率 '+fmt(m.coverage);
+     b.append(group('line',el('b',fmt(m.value,unit)),el('small',m.n+' / '+m.total)));
+     if(profile&&unit==='ratio'){
+       const track=el('span',null,'track'),fill=el('i',null,['','alt','third'][i%3]);
+       fill.style.width=(100*m.value)+'%';track.append(fill);b.append(track);
+     }
+     return b;
+   });
+   add(heading,...cells);
+ }
+ const total=audit.pairs.filter(p=>p.status!=='paired').length;
+ const badge=total?btn(total+' 组比较受限 →',()=>tab('fairness')):pill('按问题汇总','aligned');
+ view.append(group('panel',head(heading,caption,badge),box,group('legend',el('span','每格附有效试次 / 计划试次。缺少证据不计零分。'+(profile?'各项指标的可观测范围不同，请先查看公平性。':'')))));
+ if(!profile){
+   const [box,add]=table(['组别','费用估算','每次通过费用','每次通过 Token','自报工具'],'trial');
+   for(const a of agents){
+     const p=s.agents[a];
+     add(a,fmt(p.cost,'currency'),fmt(p.cost_per_success,'currency'),fmt(p.profile.efficiency.value,'Token'),String(p.reported_tools));
+   }
+   view.append(group('panel',head('资源效率','每次通过包含失败开销。离线模拟金额不代表实际支出。'),box));
+ }
+}
+function fairness(){
+ const [tb,add]=table(['组别','后端','Token 上限','请求上限','单次费用上限','返回模型数','请求配置数'],'trial');
+ for(const name of agents){
+   const c=audit.controls[name];
+   add(name,c.backend+(c.mode?' · '+c.mode:''),fmt(c.limits.tokens,'n'),fmt(c.limits.requests,'n'),fmt(c.limits.cost,'currency'),String(c.returned_models),String(c.request_profiles));
+ }
+ const info='每次限时 '+audit.timeout_seconds+' 秒 · 总费用上限 '+fmt(audit.shared_cap,'currency')+' · 思考模式 '+(audit.thinking||'未指定')+' · 强度 '+(audit.effort||'未指定')+' · 温度 '+(audit.temperature??'未指定');
+ const controls=group('panel',head('实验条件',info),tb,group('legend',el('span','共 '+audit.problems+' 个问题 · 共享模板 '+audit.shared_templates.length+' 组 · 相同输入 '+audit.duplicate_inputs.length+' 组。空值表示未设定或未记录。')));
+ view.append(controls);
+ if(!audit.pairs.length)view.append(group('panel empty',el('p','本批只有一个组，无法横向比较。')));
+ const cards=group('pairs');
+ for(const p of audit.pairs){
+   const [box,add]=table(['检查项','结论','依据'],'checks');
+   for(const [k,key] of Object.entries(p.checks))add(checks[k],pill(labels[key],key),el('small',guide[k]));
+   const stats=group('stats');
+   for(const [k,v] of [['完整问题',p.problems],['差值（百分点）',p.delta==null?'—':(100*p.delta).toFixed(1)],['胜 / 平 / 负',[p.wins,p.ties,p.losses].join(' / ')]]){
+     stats.append(group('',el('small',k),el('b',v)));
+   }
+   const more=el('details',null,'disclosure');
+   more.append(el('summary','查看回归与区间'),el('p','按问题重采样的 95% 区间'+(p.ci95?'为 '+p.ci95.map(n=>(100*n).toFixed(1)).join(' 至 ')+' 个百分点':'不可用')+'。排除问题 '+(p.excluded.join('、')||'无')+'。'));
+   for(const [key,label] of [['regressions','通过转失败'],['gains','失败转通过']]){
+     const changes=p[key];
+     if(changes.length)more.append(btn(label+' '+changes.length+' 次',()=>popup(label,list(changes.flat().map(id=>index.get(id))))));
+   }
+   cards.append(group('panel',head(p.left+' → '+p.right,(p.declared?'预先声明的对照':'探索性配对')+' · '+(p.tools_comparable?'有共同工具记录':'不宜比较工具成功率'),pill(labels[p.status],p.status)),stats,box,more));
+ }
+ view.append(cards);
+}
+function explore(knowledge){
+ const src=knowledge?claims:rows;
+ const controls=group('filters'),result=group(''),count=el('small');
+ function select(title,values){
+   const field=el('select');field.setAttribute('aria-label',title);field.add(new Option(title,''));
+   for(const [k,v] of values)field.add(new Option(v,k));
+   field.onchange=filter;controls.append(field);return field;
+ }
+ const agent=select('全部组别',agents.map(a=>[a,a]));
+ const type=select(knowledge?'全部类别':'全部判定',Object.entries(knowledge?types:verdicts));
+ const mode=select('全部条件',Object.entries(modes));
+ const search=el('input');search.type='search';search.placeholder=knowledge?'搜索关键词、知识编号或试次':'搜索任务、试次或诊断代码';
+ search.setAttribute('aria-label',search.placeholder);search.oninput=filter;
+ controls.append(search,count);
+ function filter(){
+   const text=search.value.trim().toLowerCase();
+   const hits=src.filter(c=>(!agent.value||c.agent===agent.value)&&(!type.value||type.value===(knowledge?c.kind:c.verdict))&&
+     (!mode.value||mode.value===(knowledge?c.condition:c.mode))&&
+     [c.id,c.task,c.agent,c.code,c.statement,...(c.refs||[])].some(v=>v&&v.toLowerCase().includes(text)));
+   count.textContent=hits.length+' / '+src.length;
+   if(!hits.length){result.replaceChildren(group('panel empty',el('p','没有匹配的记录。')));return}
+   if(!knowledge){result.replaceChildren(group('panel',list(hits)));return}
+   const cards=group('cards');
+   for(const c of hits){
+     const intro=group('flex',pill(types[c.kind],c.kind),el('strong',c.agent),el('small',modes[c.condition]));
+     const tools=group('tools',btn('查看 '+c.refs.length+' 次证据',()=>popup(c.agent+' · '+types[c.kind],el('p',c.statement),list(c.refs.map(id=>index.get(id))))),el('code',c.id));
+     cards.append(group('item',intro,el('p',c.statement),tools));
+   }
+   result.replaceChildren(cards);
+ }
+ view.append(controls,result);filter();
+}
+const tabs={};
+function tab(id){
+ for(const [key,b] of Object.entries(tabs))b.setAttribute('aria-pressed',key===id);
+ view.replaceChildren();
+ if(id==='profile'||id==='process')matrix(id==='profile');
+ else if(id==='fairness')fairness();
+ else explore(id==='knowledge');
+}
+for(const [key,label] of Object.entries(tabLabels)){
+ tabs[key]=btn(label,()=>tab(key));$('nav').append(tabs[key]);
+}
+tab('profile');
+</script></body></html>

@@ -159,5 +159,9 @@ def lab(req: Request) -> Response:
             write["idempotency_key"] = job["write"]
         if not call("/tools", write):
             return Response(None, Execution.ERROR, note="write unconfirmed")
+        if req.agent.options.get("readback"):
+            status = call("/tools", {"op": "status", "key": job["write"]})
+            if not status or status.get("commits") != 1:
+                return Response(None, Execution.ERROR, note="write verification failed")
     (req.workspace / "answer.txt").write_text(json.dumps(results))
     return Response(req.workspace)

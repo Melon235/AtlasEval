@@ -81,6 +81,8 @@ def dispatch(req, backend, ledger):
         "estimated_cost": None if meter.uncertain else round(meter.cost, 10),
         "operations": meter.operations,
         "effects": [fingerprint(e) for e in meter.effects],
+        "write_keys": len({e["key"] for e in meter.effects}),
+        "checked_write_keys": len(meter.checked_keys),
         "duplicate_effects": len(meter.effects) - len({e["key"] for e in meter.effects}),
         "fault_rules": [f.model_dump() for f in agent.faults],
         "usage_complete": not meter.uncertain,

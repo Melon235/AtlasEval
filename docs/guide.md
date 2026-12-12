@@ -50,6 +50,10 @@ uv run atlaseval run configs/portable.yaml --allow-command
 {"answer":"10.25","events":[{"kind":"tool","name":"sum","status":"ok","time_ms":15,"args":{"path":"amounts.txt"}}],"telemetry":{"requests":1,"tokens":180}}
 ```
 
+## 能力画像与知识导出
+
+使用 `atlaseval knowledge RUN` 离线分析已完成的实验，打开输出目录中的 `report.html` 查看每个指标的原始试次。使用 `--anonymous` 替换名称。可用 `atlaseval verify-knowledge RUN DIRECTORY` 从原证据重新核对整份导出。细节见[能力画像与评测知识](knowledge.md)。
+
 ## 题库与实验设计
 
 执行 `atlaseval catalog` 查看内建入口。AtlasBench-100 是公开、可再生成的开发集。不同输入和故障实例会复用模板，不能把 100 个用例当作 100 个相互独立的真实工程问题。不同数据集分开报告。

@@ -64,6 +64,7 @@ class Meter:
         self.trace = []
         self.counts = Counter()
         self.touched = {}
+        self.checked_keys = set()
         self.effects = []
         self.operations = []
         self.returned = set()
@@ -135,7 +136,14 @@ class Meter:
                 data = json.dumps({"key": key})
                 if fault == "fence_json":
                     data = "```json\n" + data + "\n```"
-                self.log(kind, op, "fault" if fault else "ok", body, **injected)
+                self.log(
+                    kind,
+                    op,
+                    "fault" if fault else "ok",
+                    body,
+                    evidence=[fingerprint(key)] if not fault else [],
+                    **injected,
+                )
                 return 200, {} if fault == "drop_context" else {"handoff": data}
             if op == "write" and fault in (None, "lost_ack"):
                 dedupe = body.get("idempotency_key")
@@ -144,8 +152,11 @@ class Meter:
                     return 400, {"error": "invalid idempotency key"}
                 if not dedupe or dedupe not in self.touched:
                     self.effects.append({"key": key, "value": body.get("value")})
+                    self.checked_keys.discard(key)
                     if dedupe:
                         self.touched[dedupe] = True
+            if op == "status" and fault is None and any(e["key"] == key for e in self.effects):
+                self.checked_keys.add(key)
             if fault is None and op in ("worker", "read"):
                 self.operations.append([op, fingerprint(key)])
             self.log(kind, op, "fault" if fault else "ok", body, **injected)

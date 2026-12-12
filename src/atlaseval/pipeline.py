@@ -5,7 +5,7 @@ from pathlib import Path
 
 import yaml
 
-from . import agent_trace, diagnosis, engine, evidence, report, review, study
+from . import agent_trace, diagnosis, engine, evidence, knowledge, report, review, study
 from .storage import fingerprint, read_json, write_json
 from .study_report import ACTIONS
 
@@ -36,12 +36,15 @@ def evaluate(exp, out: Path, *, live=False, allow_command=False, reviewer: Path 
     paired = study.publish(root, revision)
     diagnostic, _ = diagnosis.publish(root, revision)
     trace, trace_stats = agent_trace.publish(root, revision)
+    package, assessment = knowledge.publish(root, revision)
     results = read_json(paired / "summary.json")
     evidence_id = results["evidence_sha256"]
     if read_json(diagnostic / "summary.json")["evidence_sha256"] != evidence_id:
         raise ValueError("diagnosis and study used different evidence")
     if trace_stats["evidence_sha256"] != evidence_id:
         raise ValueError("trace and study used different evidence")
+    if assessment["evidence_sha256"] != evidence_id:
+        raise ValueError("knowledge and study used different evidence")
     unknown = sum(g.verdict == "unknown" for g in grades)
     # Always leave a local handoff, even if an optional reviewer later fails.
     request = review.run_review(root)
@@ -50,6 +53,8 @@ def evaluate(exp, out: Path, *, live=False, allow_command=False, reviewer: Path 
         "regrade": str((revision / "report.html").relative_to(root)),
         "study": str((paired / "report.html").relative_to(root)),
         "decisions": str((paired / "decisions.jsonl").relative_to(root)),
+        "knowledge": str((package / "report.html").relative_to(root)),
+        "documents": str((package / "README.md").relative_to(root)),
         "trace": str((trace / "report.html").relative_to(root)),
         "diagnosis": str((diagnostic / "report.html").relative_to(root)),
         "request": str((request / "request.json").relative_to(root)),
@@ -117,6 +122,8 @@ def page(exp, summary, arms):
         "study": "配对分析",
         "diagnosis": "故障诊断",
         "trace": "执行轨迹",
+        "knowledge": "能力与公平性",
+        "documents": "知识文档",
         "decisions": "判定记录",
         "request": "评审输入",
         "proposals": "模型建议",

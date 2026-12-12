@@ -210,7 +210,8 @@ def project(g, agent, grade_sha256):
     )
 
 
-def collect(root: Path, revision=None, *, legacy=False):
+def verified_rows(root: Path, revision=None, *, legacy=False):
+    """One validated evidence stream shared by trace and offline assessments."""
     manifest, exp, slots, digest = verified_run(root, revision)
     sealed = manifest.get("schema") == 3
     if not sealed and not (legacy and manifest.get("schema") in (1, 2)):
@@ -219,13 +220,21 @@ def collect(root: Path, revision=None, *, legacy=False):
     rows = []
     for s in slots:
         grade, sha = verified_grade(root / "trials" / s.id, s, manifest["tasks"][s.task], revision)
-        rows.append(project(grade, agents[s.agent], sha))
+        rows.append((grade, project(grade, agents[s.agent], sha)))
+    evidence_id = fingerprint([digest, [[r["id"], r["grade_sha256"]] for _, r in rows]])
+    return manifest, exp, evidence_id, rows
+
+
+def collect(root: Path, revision=None, *, legacy=False):
+    manifest, exp, evidence_id, records = verified_rows(root, revision, legacy=legacy)
+    sealed = manifest.get("schema") == 3
+    rows = [row for _, row in records]
     events = [e for row in rows for e in row["events"]]
     tools = [e for e in events if e["kind"] in ("tool", "write")]
     summary = dict(
         schema="atlaseval.traces.v1",
         experiment=exp.name,
-        evidence_sha256=fingerprint([digest, [[r["id"], r["grade_sha256"]] for r in rows]]),
+        evidence_sha256=evidence_id,
         integrity="sealed" if sealed else "legacy",
         regrade_verified=revision is not None,
         trials=len(rows),

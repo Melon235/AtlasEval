@@ -138,6 +138,8 @@ def check_seal(root: Path, manifest: dict, slots: list[Slot], *, allow_missing=F
         raise ValueError("sealed manifest changed")
     if set(lock["grades"]) != {s.id for s in slots}:
         raise ValueError("sealed trial set changed")
+    if set(manifest["input_files_sha256"]) != set(manifest["tasks"]):
+        raise ValueError("input snapshot set changed")
     try:
         for t, expected in manifest["input_files_sha256"].items():
             if fingerprint(snapshot(root / "inputs" / t)) != expected:

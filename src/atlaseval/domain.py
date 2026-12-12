@@ -210,7 +210,7 @@ class Agent(Record):
             raise ValueError("unsupported adapter options")
         if self.kind == "lab":
             if (
-                set(self.options) - {"dedupe", "redundant", "retries", "handoffs"}
+                set(self.options) - {"dedupe", "redundant", "retries", "handoffs", "readback"}
                 or any(type(v) is not bool for k, v in self.options.items() if k != "retries")
                 or type(self.options.get("retries", 1)) is not int
                 or not 0 <= self.options.get("retries", 1) <= 10
@@ -276,7 +276,13 @@ class PairedStudy(Record):
         elif base.mode == "main_dynamic":
             defaults = {"workers": 2}
         elif base.kind == "lab":
-            defaults = {"retries": 1, "dedupe": True, "redundant": False, "handoffs": False}
+            defaults = {
+                "retries": 1,
+                "dedupe": True,
+                "redundant": False,
+                "handoffs": False,
+                "readback": False,
+            }
         a, b = defaults | base.options, defaults | candidate.options
         changed = [
             k

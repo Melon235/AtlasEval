@@ -253,6 +253,46 @@ def replay_command(
             raise typer.Exit(1)
 
 
+@app.command("knowledge")
+def knowledge_command(
+    run_dir: Path,
+    regrade: Path | None = None,
+    out: Path | None = None,
+    legacy: bool = typer.Option(
+        False, "--legacy", help="Explicitly allow unsealed schema 1/2 evidence."
+    ),
+    anonymous: bool = typer.Option(
+        False, "--anonymous", help="Replace experiment, agent, problem and task labels."
+    ),
+):
+    """Export a capability profile, process analysis, fairness checks and knowledge offline."""
+    from .knowledge import publish
+
+    with errors():
+        dest, summary = publish(run_dir, regrade, out, legacy=legacy, anonymous=anonymous)
+        typer.echo(f"Knowledge: {dest / 'report.html'}")
+        typer.echo(json.dumps(summary["counts"], sort_keys=True))
+        if summary["unknown"]:
+            raise typer.Exit(2)
+
+
+@app.command("verify-knowledge")
+def verify_knowledge(
+    run_dir: Path,
+    folder: Path,
+    regrade: Path | None = None,
+    legacy: bool = typer.Option(False, "--legacy"),
+):
+    """Rebuild an exported knowledge directory in memory and validate every file."""
+    from .knowledge import verify_export
+
+    with errors():
+        summary = verify_export(run_dir, folder, regrade, legacy=legacy)
+        typer.echo(
+            f"Verified knowledge · {summary['trials']} trials · {summary['evidence_sha256']}"
+        )
+
+
 @app.command("review")
 def review(
     run_dir: Path,

@@ -2,9 +2,25 @@
 
 AtlasEval 是面向完整 Agent 的评测框架。提供任务、工作区和受控服务，记录 Agent 的模型调用、工具操作与委派，独立验证最终产物和可观测副作用。可以比较多个 Agent，也可以对同一个 Agent 的版本、并发度和重试策略做回归测试。
 
-**0.8.0** 支持 AtlasRuntime、Qwen Code、Kimi Code、外部命令、HTTP 服务和 Python 插件。Harbor 负责部分 Agent 的执行环境，AtlasEval 负责实验设计、证据、判分和统计。
+**0.9.0** 支持 AtlasRuntime、Qwen Code、Kimi Code、外部命令、HTTP 服务和 Python 插件。Harbor 负责部分 Agent 的执行环境，AtlasEval 负责实验设计、证据、判分和统计。
 
-[使用指南](docs/guide.md) · [执行轨迹与故障重放](docs/trace.md) · [配对实验](docs/study.md) · [LLM 评审与 Agent RSI](docs/rsi.md) · [设计草案](docs/design.md) · [框架调研与源码索引](docs/research.md) · [实验协议](docs/protocol.md) · [接入与扩展](docs/integration.md) · [第三方来源](THIRD_PARTY.md)
+[使用指南](docs/guide.md) · [能力画像与评测知识](docs/knowledge.md) · [执行轨迹与故障重放](docs/trace.md) · [配对实验](docs/study.md) · [LLM 评审与下游复用](docs/rsi.md) · [设计草案](docs/design.md) · [框架调研与源码索引](docs/research.md) · [实验协议](docs/protocol.md) · [接入与扩展](docs/integration.md) · [第三方来源](THIRD_PARTY.md)
+
+## 从一次评测生成可复核的知识文档
+
+AtlasEval 负责评测、诊断和知识导出。开发者、知识库和外部 RSI 系统可以独立读取结果。AtlasEval 不会执行改进建议、修改受评 Agent 或自动决定上线。
+
+`evaluate` 的实验首页包含能力画像、过程指标、公平性检查和知识记录。单独运行 `knowledge` 可以在本地分析已有实验，不调用模型。每条知识均标注适用条件和证据编号，事实、重复现象、假设、复核建议分开保存。缺失证据保留为空。
+
+```bash
+uv sync --locked
+OUT=$(mktemp -d)
+uv run --no-sync atlaseval evaluate configs/knowledge.yaml --out "$OUT"
+uv run --no-sync atlaseval knowledge "$OUT"/knowledge-study-* --anonymous --out "$OUT/share"
+uv run --no-sync atlaseval verify-knowledge "$OUT"/knowledge-study-* "$OUT"/share/*
+```
+
+[离线示例](configs/knowledge.yaml) 的 32 次试验用于验证同一工具协议下的重试与写入回查。匿名知识包内含独立的 `report.html`、12 份 Markdown 文档、过程数据和可追溯的知识记录。详见[指标口径与适用范围](docs/knowledge.md)。
 
 ## 一份配置完成双版本对照
 
