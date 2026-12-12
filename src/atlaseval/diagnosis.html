@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="zh-CN"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>AtlasEval · 故障诊断</title>
+<style>
+:root{--ink:#152e38;--ink2:#4f6972;--green:#006f60;--brick:#a03724;--border:#d9e2e0;--paper:#fff;--muted:#eff4f3}
+*{box-sizing:border-box}
+body{color:var(--ink);background:#f4f6f3;margin:auto;max-width:1180px;padding:26px 32px;font:15px/1.6 system-ui,"Noto Sans CJK SC",sans-serif;font-variant-numeric:tabular-nums}
+header,.row,.tools,.brand,.key{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px}
+header{padding-bottom:19px;border-bottom:1px solid var(--border)}
+h1,h2,p{margin:0}h1{font-size:clamp(28px,4vw,40px);letter-spacing:-.04em;margin:19px 0}h2{font-size:18px}
+.brand{font-weight:750;font-size:18px}.brand svg{width:28px}
+small,.fine,footer{font-size:13px;color:var(--ink2);font-weight:400}
+button,select,input{border:1px solid var(--border);border-radius:8px;font:inherit;font-size:14px;color:inherit;background:white;cursor:pointer;padding:7px 11px;max-width:100%}
+button:hover,select:hover{border-color:var(--green)}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid #4683cd;outline-offset:2px}
+.box,.stats{background:var(--paper);border:1px solid var(--border);border-radius:15px;overflow:hidden}
+.stats{display:grid;grid-template-columns:1.15fr 1fr 1.1fr 1fr;gap:1px;background:var(--border)}
+.stat{padding:18px 20px;background:white}.stat b{font-size:30px;line-height:1.3;display:block;margin:5px 0}
+.stat:first-child{background:#123c43;color:white}.stat:first-child small{color:#cfeae6}
+section{margin-top:22px}.pad{padding:18px 20px}
+#bars{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(245px,100%),1fr));gap:8px 22px;margin:13px 0 0}
+.bar{border-radius:0;padding:7px 0;background:transparent;text-align:left;border:none;display:grid;gap:6px;min-width:0}
+.key{font-size:13px;gap:0 8px;overflow-wrap:anywhere}.bar i{display:block;background:#e6edeb;border-radius:8px;overflow:hidden;height:6px}.bar em{background:#268574;display:block;height:100%}
+.bar[aria-pressed=true] em{background:#b14a32}.bar[aria-pressed=true] .key{color:var(--brick)}
+.tools{justify-content:start;margin:12px 0;gap:8px}input{cursor:text;width:210px}input::placeholder{color:#66797c}
+.scroll{overflow:auto}table{width:100%;text-align:left;border-collapse:collapse;white-space:nowrap;font-size:14px}
+th,td{padding:12px 15px}th{background:#ebf1ef;color:var(--ink2);font-size:13px}td{border-top:1px solid #e6eeeb}
+tbody tr:hover{background:#f3faf7}td:nth-child(5){white-space:normal;min-width:190px}
+.tag{font-size:13px;display:inline-block;padding:3px 9px;border-radius:6px;background:#eef3f2;color:var(--ink2)}
+.pass,.ok{color:#006e55;background:#d9f1e7}.fail,.error,.invalid,.fault{color:var(--brick);background:#fbe5dd}
+.unknown,.denied{color:#855d11;background:#fff1c9}.link{color:var(--green);font-weight:650;padding:3px 8px}
+#context{margin-top:14px;background:#e4f1eb;color:#164a41;padding:15px 19px;border-radius:12px;white-space:pre-line}
+.desc{color:var(--ink2);font-size:13px;margin:8px 0 0}
+dialog{width:min(760px,96vw);max-height:86vh;padding:21px;border:1px solid var(--border);border-radius:15px;color:inherit}
+dialog::backdrop{background:#122e3bb0}
+dialog h2{overflow-wrap:anywhere}#facts,#suggest{margin:14px 0}#suggest{border-left:3px solid #268574;background:var(--muted);padding:12px}
+footer,#digest{margin:18px 0;overflow-wrap:anywhere}code{font:12px/1.4 ui-monospace,monospace;color:var(--ink2);overflow-wrap:anywhere}
+#nothing{padding:22px;text-align:center}
+@media(max-width:770px){body{padding:16px 12px}.stats{grid-template-columns:1fr 1fr}.stat,.pad{padding:13px}.stat b{font-size:24px}.tools{gap:5px}select,input,button{padding:6px 7px}.stat small{font-size:12px}td,th{padding:10px 12px}dialog{padding:13px}}
+</style></head><body>
+<header><div class="brand"><svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8" fill="#143c46"/><path d="M6 24L16 6L26 24L16 19Z" fill="#d8f6e6"/><path d="M16 6L26 24L16 19Z" fill="#52c6aa"/></svg>AtlasEval <small> / &nbsp; 诊断报告</small></div><small id="identity"></small></header>
+<main><h1>Agent 故障诊断</h1>
+<div id="stats" class="stats"></div>
+<div id="context" hidden></div>
+<section class="box pad"><div class="row"><h2>失败阶段</h2><small>按终态统计 · 点击分类筛选下方试次</small></div>
+<div id="bars"></div>
+<p class="desc">工具故障定位率仅统计 GRAPH_TOOL_FAILED 中能在失败节点匹配到未恢复且有具体错误码的试次。工具调用失败后仍可能成功交付。未知判分独立列出。</p>
+</section>
+<section><div class="row"><h2>逐次证据</h2><small id="shown" role="status"></small></div>
+<div class="tools">
+<select id="arm" aria-label="选择配置"><option value="">全部配置</option></select>
+<select id="status" aria-label="选择结果"><option value="">全部结果</option><option value="fail">失败</option><option value="regression">新增失败</option><option value="recovered">出现恢复</option><option value="pass">通过</option><option value="unknown">未知</option></select>
+<input id="query" type="search" placeholder="试次、任务或错误码" aria-label="试次、任务或错误码"><button id="clear">重置筛选</button></div>
+<div class="box scroll"><table><thead><tr><th>试次</th><th>任务 / 轮次</th><th>配置</th><th>结果</th><th>阶段与错误码</th><th>节点完成 / 启动</th><th>工具错误 / 已恢复</th></tr></thead><tbody id="rows"></tbody></table><p id="nothing" hidden>没有匹配的试次</p></div>
+<p class="desc">点击试次查看节点及工具事件。横线表示缺少记录或指标不适用。新增失败仅表示同题同轮的基线通过、候选失败。</p>
+</section></main>
+<dialog id="modal"><div class="row"><h2 id="title"></h2><button id="close" autofocus>关闭</button></div>
+<div id="facts"></div><div id="suggest"></div><div class="box scroll"><table><thead><tr><th>节点</th><th>事件</th><th>状态</th><th>诊断码</th><th>后续恢复</th></tr></thead><tbody id="trace"></tbody></table><p id="empty"></p></div>
+<p class="desc">节点按计划波次编号，工具按主机记录的顺序展示。依赖阻塞不代表节点已执行。自报事件只供参考。</p>
+<p id="digest" class="fine"></p></dialog>
+<footer id="footer"></footer>
+<script type="application/json" id="payload">@@DATA@@</script>
+<script>
+'use strict';
+const $=k=>document.getElementById(k),D=JSON.parse($('payload').textContent),R=D.trials,S=D.totals;
+const label={passed:'通过',planning:'计划生成',permission:'权限检查',context:'上下文绑定',tool:'工具执行',worker:'节点执行',delivery:'文件及副作用交付',budget:'预算与配额',timeout:'超时',verification:'交付验证',infrastructure:'基础设施',agent:'Agent 执行'};
+const state={ok:'成功',error:'失败',denied:'拒绝',invalid:'参数无效',fault:'注入故障',retry:'重试',pass:'通过',fail:'失败',unknown:'未知',blocked:'依赖阻塞'};
+const tips={MULTIPLE_SINKS:'图中存在多个没有后继的节点。核对每条分支是否都能到达唯一的最终节点。',READ_OFFSET_RANGE:'读取起始行超出文件范围。先验证读取节点能否在原有授权内重新从文件开头读取，检查失败是否真正解除。',INVALID_ARGUMENT:'工具输入未通过校验。核对工具参数约束和参数类型。',GRAPH_SCOPE_DENIED:'主机在执行前拒绝了这次访问。核对节点读写范围和申请的目标。',GRAPH_TOOL_NOT_GRANTED:'该节点没有获得此工具。核对规划角色与主机工具列表。',GRAPH_TOOL_FAILED:'没有足够的逐次证据确定具体原因。请保留原判，用带节点诊断的受控样例复现。',GRAPH_TOOLS_DENIED:'先检查规划节点的角色、可用工具和所需能力，再检查是否存在相互矛盾的声明。',GRAPH_PATH_DENIED:'核对写入目标是否同时出现在同一节点的读取授权范围内，并检查主机批准的文件。',REMOVED_FILE:'交付物中少了原始文件。先用合成文件验证初始化和导出路径，单凭提交无法确认是谁删除了文件。',MISSING_REQUIRED_CONTEXT:'检查上游节点是否发布了下游所需的输出，以及绑定是否指向正确的输出端口。',CONTEXT_INVALID:'检查生产者的输出类型和消费者绑定的预期类型。',SCHEMA_INVALID:'检查规划结果的结构和必填字段。',LIMIT_RUN_COST:'先区分实际费用耗尽与尚未结算的并发预留，再决定是否需要补测。',PASS:'最终交付已通过。单次错误或重试应与任务终态分开分析。'};
+function el(tag,text,cls){let x=document.createElement(tag);if(text!=null)x.textContent=text;if(cls)x.className=cls;return x}
+const tag=k=>el('span',state[k]||k,'tag '+k);
+function add(tr,v){let cell=el('td');cell.append(v instanceof Node?v:document.createTextNode(String(v)));tr.append(cell);return cell}
+const count=(a,b)=>a==null||b==null?'—':a+' / '+b;
+const pct=(a,b)=>b?(100*a/b).toFixed(1)+'%':'—';
+const pass=S.verdicts.pass||0,fail=S.verdicts.fail||0;
+$('identity').textContent=D.experiment+'  ·  '+(D.regrade_verified?'已核对重评':'原判记录');
+$('footer').textContent='只读分析 · 不自动应用建议 · 证据 SHA-256  '+D.evidence_sha256;
+if(D.note){$('context').hidden=false;$('context').textContent=D.note}
+for(const [a,b,c] of [['试次总数',S.trials,pass+' 通过 · '+fail+' 失败 · '+(S.verdicts.unknown||0)+' 未知'],['新增失败',D.paired?S.regressions:'—',D.paired?'同题同轮配对':'未设置成对比较'],['工具故障定位率',pct(S.localized,S.graph_tool_failures),S.graph_tool_failures?count(S.localized,S.graph_tool_failures)+' 次可定位':'没有图工具故障'],['工具错误后恢复',S.measured_tools?S.recovered_tools:'—','已知状态 '+count(S.measured_tools,S.tool_events)]]){
+ let card=el('div',null,'stat');card.append(el('small',a),el('b',b),el('small',c));$('stats').append(card)}
+const histogram=new Map();for(const r of R)if(r.verdict==='fail')histogram.set(r.stage,(histogram.get(r.stage)||0)+1);
+let stage='';
+for(const [k,v] of [...histogram].sort((a,b)=>b[1]-a[1])){
+ const b=el('button',null,'bar'),line=el('div',null,'key'),track=el('i'),fill=el('em');
+ b.dataset.key=k;line.append(el('span',label[k]||k),el('b',v));fill.style.width=pct(v,fail);track.append(fill);b.append(line,track);b.onclick=()=>{stage=stage===k?'':k;draw()};$('bars').append(b)}
+if(!fail)$('bars').append(el('small','没有已判定的失败。'));
+for(const a of Object.keys(D.agents))$('arm').add(new Option(a,a));
+const index=new Map(R.map(r=>[r.id,r]));
+function inspect(r){
+ $('title').textContent=r.task+' · '+r.agent+' · '+r.id;
+ $('facts').replaceChildren(tag(r.verdict),document.createTextNode('  '+[label[r.stage],r.code,...r.details].join(' / ')));
+ if(r.regressed_from&&index.has(r.regressed_from)){
+ let b=el('button','查看基线 '+r.regressed_from,'link');b.onclick=()=>inspect(index.get(r.regressed_from));$('facts').append('  ',b)}
+ $('facts').append(el('p','工具状态已知 '+r.measured_tools+' 次 · '+(r.checks?'未通过检查 '+r.checks_failed+' / '+r.checks:'无独立检查记录')+' · 等待预算预留 '+(r.queue_wait_ms/1000).toFixed(1)+' 秒','desc'));
+ $('suggest').textContent=tips[r.details[0]]||tips[r.code]||'结合节点序号、判分结果和对照试次复核。错误码仅说明观测到的现象。';
+ $('trace').replaceChildren();
+ for(const e of r.events){
+ let tr=el('tr');add(tr,e.node==null?'—':'N'+e.node);add(tr,(e.source==='reported'?'自报 · ':'')+(e.name==='other'?e.kind:e.name));add(tr,tag(e.code==='BLOCKED_DEPENDENCY'?'blocked':e.status));add(tr,el('code',e.code||'—'));add(tr,e.recovered==null?'—':e.recovered?'是':'否');$('trace').append(tr)}
+ $('empty').hidden=!!r.events.length;
+ $('empty').textContent='　没有逐次工具状态。'+(r.recorded_tools.length?'记录到的工具类别为 '+r.recorded_tools.join('、'):'');
+ $('digest').textContent='原判 SHA-256  '+r.grade_sha256;
+ if(!$('modal').open)$('modal').showModal()
+}
+function draw(){
+ let n=0,q=$('query').value.trim().toLowerCase(),status=$('status').value;
+ for(const b of $('bars').querySelectorAll('button'))b.setAttribute('aria-pressed',String(b.dataset.key===stage));
+ $('rows').replaceChildren();
+ for(const r of R){
+ if((stage&&r.stage!==stage)||($('arm').value&&$('arm').value!==r.agent))continue;
+ if(status==='regression'?!r.regressed_from:status==='recovered'?!r.recovered_tools:status&&status!==r.verdict)continue;
+ if(q&&![r.id,r.task,r.code,...r.details,...r.events.map(e=>e.code)].join(' ').toLowerCase().includes(q))continue;
+ n++;let tr=el('tr'),b=el('button',r.id,'link');b.onclick=()=>inspect(r);
+ add(tr,b);add(tr,r.task+' / '+r.repeat);add(tr,r.agent);let cell=add(tr,tag(r.verdict));if(r.regressed_from)cell.append(' ',el('small','回归'));
+ add(tr,label[r.stage]).append(el('br'),el('code',r.details.join(' · ')||r.code));
+ add(tr,count(r.completed,r.started));add(tr,r.measured_tools?count(r.failed_tools,r.recovered_tools):'—');$('rows').append(tr)}
+ $('shown').textContent=n+' / '+R.length+' 次'+(stage?' · '+label[stage]:'');$('nothing').hidden=!!n
+}
+$('close').onclick=()=>$('modal').close();
+$('clear').onclick=()=>{stage='';$('arm').value=$('status').value=$('query').value='';draw()};
+$('arm').onchange=$('status').onchange=$('query').oninput=draw;draw()
+</script></body></html>

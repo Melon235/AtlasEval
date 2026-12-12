@@ -1,5 +1,6 @@
 """Exercise real graph tool boundaries with deterministic responses, without model requests."""
 
+import argparse
 import asyncio
 import json
 import os
@@ -54,7 +55,7 @@ class Worker:
         yield StreamEvent(type="done", data=await self.chat(messages, options))
 
 
-async def run(d, observe, retry):
+async def run(d, observe, retry, scenario):
     root = Path(d)
     workspace = root / "input"
     workspace.mkdir()
@@ -138,6 +139,15 @@ async def run(d, observe, retry):
         ("file_write", {"path": "a.txt", "content": "bad"}),
         ("file_read", {"path": "a.txt", "offset": 99}),
     ]
+    expected = [
+        "INVALID_ARGUMENT",
+        "GRAPH_SCOPE_DENIED",
+        "GRAPH_TOOL_NOT_GRANTED",
+        "READ_OFFSET_RANGE",
+    ]
+    if scenario == "offset":
+        reader = [("file_read", {"path": "a.txt"}), reader[-1]]
+        expected = ["OK", "READ_OFFSET_RANGE"]
     if retry:
         reader.append(("file_read", {"path": "a.txt"}))
     script = {"reader": reader, "writer": [("file_write", {"path": "out.txt", "content": "new"})]}
@@ -158,18 +168,22 @@ async def run(d, observe, retry):
         actions = [s for s in spans if s.kind == "tool"]
         codes = [s.diagnostic_code for s in actions]
         print(
-            json.dumps(dict(retry=retry, coverage=state, calls=codes, outcome=execution.status)),
+            json.dumps(
+                dict(
+                    scenario=scenario,
+                    retry=retry,
+                    coverage=state,
+                    calls=codes,
+                    outcome=execution.status,
+                )
+            ),
             flush=True,
         )
         assert state == "complete"
-        assert codes == [
-            "INVALID_ARGUMENT",
-            "GRAPH_SCOPE_DENIED",
-            "GRAPH_TOOL_NOT_GRANTED",
-            "READ_OFFSET_RANGE",
-        ] + (["OK", "OK"] if retry else [])
-        assert actions[0].recovered is retry and actions[3].recovered is retry
-        assert all(e.recovered is None for e in actions[1:3])
+        assert codes == expected + (["OK", "OK"] if retry else [])
+        for action in actions:
+            tracked = action.diagnostic_code in {"INVALID_ARGUMENT", "READ_OFFSET_RANGE"}
+            assert action.recovered is (retry if tracked else None)
         workers = {s.name: s.diagnostic_code for s in spans if s.kind == "worker"}
         assert workers == {
             "reader": "OK" if retry else "GRAPH_TOOL_FAILED",
@@ -188,15 +202,17 @@ async def run(d, observe, retry):
     )
 
 
-async def main():
+async def main(scenario):
     for retry in (False, True):
         outcomes = []
         for enabled in (True, False):
             with TemporaryDirectory() as tmp:
-                outcomes.append(await run(tmp, enabled, retry))
+                outcomes.append(await run(tmp, enabled, retry, scenario))
         assert outcomes[0] == outcomes[1]
         print("Identical outcomes and file digests with and without observation", flush=True)
 
 
 if __name__ == "__main__":
-    asyncio.run(main())
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--scenario", choices=["mixed", "offset"], default="mixed")
+    asyncio.run(main(parser.parse_args().scenario))

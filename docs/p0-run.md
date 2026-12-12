@@ -35,7 +35,7 @@ uv run python scripts/freeze_p0.py --runtime /path/to/AtlasRuntime --out /privat
 
 ### 路径兼容性
 
-Atlas Direct 的文件树导出与 PlanDAG 的补丁封存走不同代码。即使文件在初始工作区出现，导出时仍可能因为路径属于构建或缓存目录而被忽略。独立判题器的参考解校准无法检测传输差异。在正式实验前，可对使用相同任务的本地校准记录运行以下命令。它使用固定版本 AtlasRuntime 的目录处理函数和模拟文件，原始任务内容和模型生成的文件不会被执行。
+Atlas Direct 的文件树导出与 PlanDAG 的补丁封存走不同代码。即使文件在初始工作区出现，导出时仍可能因为路径属于构建或缓存目录而被忽略。独立判题器的参考解校准无法检测传输差异。可在付费前执行 `uv run atlaseval check-backends configs/p0.yaml --probe-exports`，对全部任务按路径做合成检查。若要定位具体路径，可对使用相同任务的本地校准记录运行以下命令。它使用固定版本 AtlasRuntime 的目录处理函数和模拟文件，原始任务内容和模型生成的文件不会被执行。
 
 ```bash
 "$ATLAS_PYTHON" -I scripts/probe_atlas_exports.py /private/path/calibration-run

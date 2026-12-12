@@ -6,11 +6,9 @@ from pathlib import Path
 from statistics import median
 
 from .adapters.atlas_dag import WRITER_HINT_SHA256, safe_fields
-from .domain import Experiment, Grade, Slot, Task
-from .engine import plan
-from .evidence import category, verified_grade
+from .evidence import category, verified_grade, verified_run
 from .metrics import mean
-from .storage import fingerprint, read_json, write_json
+from .storage import fingerprint, write_json
 
 
 def _row(root, slot, task, split, revision):
@@ -20,11 +18,7 @@ def _row(root, slot, task, split, revision):
         if revision:
             raise ValueError(f"missing original grade for {slot.id}")
         return dict(**cell, verdict="unknown", category="missing", grade_sha256=None)
-    g, digest = verified_grade(trial, slot, task)
-    if revision:
-        other = read_json(revision / "trials" / slot.id / "grade.json")
-        if g != Grade.model_validate(other):
-            raise ValueError(f"regrade disagrees in {slot.id}")
+    g, digest = verified_grade(trial, slot, task, revision)
     r = g.receipt
     t = r.telemetry
     models = [
@@ -231,28 +225,11 @@ def _decision(base, agent, factor, groups, revision):
 
 
 def analyze(root: Path, revision: Path | None = None):
-    manifest = read_json(root / "manifest.json")
-    exp = Experiment.model_validate(manifest["experiment"])
+    manifest, exp, slots, digest = verified_run(root, revision)
     spec = exp.study
     if not spec:
         raise ValueError("study must be declared before running")
     tasks = manifest["tasks"]
-    if set(tasks) != set(exp.tasks) or any(
-        Task.model_validate(t).id != k for k, t in tasks.items()
-    ):
-        raise ValueError("task identities changed")
-    spec.check_split({k: t["problem"] for k, t in tasks.items()})
-    matrix = fingerprint([manifest["experiment"], [tasks[k] for k in exp.tasks]])
-    slots = [Slot.model_validate(s) for s in manifest["slots"]]
-    if matrix != manifest["matrix_digest"] or slots != plan(exp):
-        raise ValueError("study matrix or scheduled slots changed")
-    if manifest.get("shard", [1, 1]) != [1, 1]:
-        raise ValueError("combine shards before analyzing a study")
-    digest = fingerprint(manifest)
-    if revision:
-        rev = read_json(revision / "revision.json")
-        if rev["manifest_digest"] != digest or rev["verifier"] != exp.verifier:
-            raise ValueError("regrade does not match run or verifier")
     rows = [
         _row(
             root,

@@ -111,6 +111,19 @@ def study(run_dir: Path, regrade: Path | None = None):
             raise typer.Exit(2)
 
 
+@app.command("diagnose")
+def diagnose(run_dir: Path, regrade: Path | None = None, out: Path | None = None):
+    """Check sealed evidence and explain observed failures offline. No agent calls."""
+    from .diagnosis import publish
+
+    with errors():
+        dest, stats = publish(run_dir, regrade, out)
+        typer.echo(f"Diagnosis: {dest / 'report.html'}")
+        typer.echo(json.dumps(stats, sort_keys=True))
+        if stats["verdicts"].get("unknown"):
+            raise typer.Exit(2)
+
+
 @app.command("review")
 def review(
     run_dir: Path,
@@ -160,7 +173,12 @@ def inspect_atlas(source: Path, output: Path | None = None):
 
 
 @app.command("check-backends")
-def check_backends(config: Path, probe_docker: bool = False, probe_agents: bool = False):
+def check_backends(
+    config: Path,
+    probe_docker: bool = False,
+    probe_agents: bool = False,
+    probe_exports: bool = False,
+):
     """Check required binaries and Harbor's agent routing without calling models."""
     import shutil
     import tempfile
@@ -180,6 +198,14 @@ def check_backends(config: Path, probe_docker: bool = False, probe_agents: bool 
         missing = [exe for exe in sorted(required) if not shutil.which(exe)]
         if missing:
             raise ValueError("missing executables: " + ", ".join(missing))
+        if probe_exports:
+            losses = atlas.probe_exports(exp)
+            if losses:
+                typer.echo(json.dumps(losses, sort_keys=True))
+                raise ValueError(
+                    "Atlas export lost inputs or targets in " + str(len(losses)) + " tasks"
+                )
+            typer.echo(f"Atlas paths OK ({len(exp.tasks)} tasks)")
         for agent in exp.agents:
             if agent.backend != "harbor" and agent.kind != "atlas":
                 continue

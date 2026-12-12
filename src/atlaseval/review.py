@@ -8,9 +8,10 @@ from typing import Annotated, Literal
 import yaml
 from pydantic import Field
 
-from .domain import Agent, Experiment, GatewayConfig, Limits, Record, Slot
+from .diagnosis import review_facts
+from .domain import Agent, GatewayConfig, Limits, Record
 from .engine import new_id
-from .evidence import category, verified_grade
+from .evidence import category, verified_grade, verified_run
 from .gateway import Ledger, Meter
 from .storage import fingerprint, read_json, write_json
 
@@ -50,6 +51,9 @@ testable hypotheses. Cite E IDs for one subject per proposal. Cover observed fai
 Use cross-subject comparisons only to spot patterns. A blocked plan has no worker result.
 A second planner attempt indicates a retry. Check first_plan_error separately from the
 last schema result. A valid schema alone does not mean a frozen or executed plan.
+Diagnosis distinguishes the terminal stage from individual observations. Recovered
+calls, blocked dependents and self-reported events cannot establish a root cause.
+An empty details list is not evidence of a specific error. A budget wait is not a denial.
 Counts do not reveal motives. Do not assume the cause of a failed check, unseen code,
 or missing telemetry. For unknown verdicts recommend instrumentation only. Abstain by
 returning an empty array when evidence is insufficient. Do not change scores, propose
@@ -65,13 +69,11 @@ on held-out tasks. Return no markdown. Every proposal must follow this JSON sche
 def packet(root: Path):
     from .adapters.atlas_dag import safe_fields
 
-    manifest = read_json(root / "manifest.json")
-    exp = Experiment.model_validate(manifest["experiment"])
+    manifest, exp, slots, _ = verified_run(root)
     agents = {a.name: (f"S{i}", a) for i, a in enumerate(exp.agents, 1)}
     cases = {k: f"P{i}" for i, k in enumerate(exp.tasks, 1)}
     rows, refs, seen = [], {}, set()
-    for i, item in enumerate(manifest["slots"], 1):
-        slot = Slot.model_validate(item)
+    for i, slot in enumerate(slots, 1):
         if slot.id in seen:
             raise ValueError("duplicate trial")
         seen.add(slot.id)
@@ -103,6 +105,7 @@ def packet(root: Path):
                 verdict=g.verdict.value,
                 execution=r.execution.value,
                 category=category(g),
+                diagnosis=review_facts(g, agent),
                 functional=g.functional.value,
                 failed_checks=sum(not ok for ok in g.checks.values()),
                 checks=len(g.checks),
@@ -147,7 +150,7 @@ def packet(root: Path):
         )
     if not rows:
         raise ValueError("no evidence")
-    return {"version": 4, "manifest_sha256": fingerprint(manifest), "facts": rows, "refs": refs}
+    return {"version": 5, "manifest_sha256": fingerprint(manifest), "facts": rows, "refs": refs}
 
 
 def validate(review: Review, bundle):

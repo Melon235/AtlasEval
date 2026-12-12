@@ -53,10 +53,56 @@ def project(session: dict) -> Telemetry:
     )
 
 
-def host_call(req: Request, root: Path, env: dict, *, check=False):
+def host_python():
     exe = shutil.which(os.environ.get("ATLAS_BIN", "atlas")) or "atlas"
-    python = os.environ.get("ATLAS_PYTHON", str(Path(exe).with_name("python")))
-    args = [python, str(Path(__file__).with_name("atlas_host.py"))]
+    return os.environ.get("ATLAS_PYTHON", str(Path(exe).with_name("python")))
+
+
+def probe_exports(exp):
+    """Exercise the exact seed/export helpers of the selected Atlas installation."""
+    import subprocess
+    import tempfile
+
+    from ..storage import snapshot
+    from ..tasks import prepare
+
+    if not any(a.kind == "atlas" and a.mode in {"main_direct", "main_dynamic"} for a in exp.agents):
+        raise ValueError("the export probe requires an Atlas main_direct or main_dynamic agent")
+    with tempfile.TemporaryDirectory() as tmp:
+        payload = {}
+        for name in exp.tasks:
+            work = Path(tmp) / name
+            task = prepare(name, work, exp.cases)
+            payload[name] = [sorted(snapshot(work)), task.allowed]
+        try:
+            code, raw = invoke(
+                [host_python(), "-I", str(Path(__file__).with_name("atlas_exports.py"))],
+                Path(tmp),
+                max(30, 25 * len(payload)),
+                {"PATH": os.environ["PATH"]},
+                json.dumps(payload).encode(),
+            )
+        except subprocess.TimeoutExpired as error:
+            raise ValueError("Atlas export probe timed out") from error
+    if code:
+        raise ValueError("Atlas export probe failed, check ATLAS_PYTHON and task paths")
+    result = json.loads(raw)
+    if (
+        not isinstance(result, dict)
+        or result.keys() != payload.keys()
+        or any(
+            not isinstance(counts, dict)
+            or set(counts) != {"seed_loss", "export_loss", "missing_targets"}
+            or any(type(n) is not int or n < 0 for n in counts.values())
+            for counts in result.values()
+        )
+    ):
+        raise ValueError("incomplete Atlas export probe")
+    return {key: counts for key, counts in result.items() if any(counts.values())}
+
+
+def host_call(req: Request, root: Path, env: dict, *, check=False):
+    args = [host_python(), str(Path(__file__).with_name("atlas_host.py"))]
     if check:
         args.append("--check")
         env.update(
