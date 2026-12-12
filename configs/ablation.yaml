@@ -12,6 +12,7 @@ gateway:
   context_window: 1048576
   temperature: 0
   thinking: disabled
+  token_estimator: deepseek-v4
 agents:
   - {name: atlas, kind: atlas, limits: {tokens: 100000, requests: 40}}
 matrix:

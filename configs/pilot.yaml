@@ -12,6 +12,7 @@ gateway:
   context_window: 1048576
   temperature: 0
   thinking: disabled
+  token_estimator: deepseek-v4
   bind: 0.0.0.0
   docker_host: auto
 agents:

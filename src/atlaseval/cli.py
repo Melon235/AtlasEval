@@ -35,6 +35,15 @@ def errors():
         raise typer.Exit(2) from e
 
 
+@app.command("fetch-tokenizer")
+def fetch_tokenizer():
+    """Download and verify the official DeepSeek V4 tokenizer data once."""
+    from .token_count import fetch
+
+    with errors():
+        typer.echo(fetch())
+
+
 @app.command("plan")
 def preview(config: Path):
     """Validate a YAML matrix without starting any agents."""

@@ -52,12 +52,13 @@ Linux 上若容器不能在线安装客户端，可把 Node 22+ 的 Linux glibc 
 bash scripts/build-clients.sh
 export ATLAS_EVAL_CLIENT_IMAGE=atlaseval-clients:0.2
 uv run atlaseval plan configs/pilot.yaml
-uv run atlaseval check-backends configs/pilot.yaml --probe-docker --probe-agents
+uv run --extra tokenizer atlaseval fetch-tokenizer
+uv run --extra tokenizer atlaseval check-backends configs/pilot.yaml --probe-docker --probe-agents
 ```
 
 请备好判题镜像（见 [grading.py](../src/atlaseval/grading.py) 的 `IMAGE`）。`--probe-docker` 仅使用本地镜像。默认自动选择 Docker 网桥地址或 rootless Docker 主机地址。Docker Desktop 等环境可用 `ATLAS_EVAL_DOCKER_HOST=host.docker.internal` 指定容器能访问的主机。每个试次只在运行期间开放独立端口，使用随机短期令牌。网关使用 HTTP，仅在受控主机网络内运行。
 
-确认范围和预算后，`uv run atlaseval run configs/pilot.yaml --live` 会发起 **9 次真实尝试**。不要重复启动，重复执行会新建预算。外部 Agent 可能自动批准操作和访问网络，不能把生产数据交给这些环境。上游价格、网关控制及其限制见[使用指南](guide.md)。
+确认范围和预算后，`uv run --extra tokenizer atlaseval run configs/pilot.yaml --live` 会发起 **9 次真实尝试**。不要重复启动，重复执行会新建预算。外部 Agent 可能自动批准操作和访问网络，不能把生产数据交给这些环境。上游价格、网关控制及其限制见[使用指南](guide.md)。
 
 ## 新增任务或后端
 

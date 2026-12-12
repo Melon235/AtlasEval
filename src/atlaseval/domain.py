@@ -29,6 +29,7 @@ class GatewayConfig(Record):
     max_output: int = Field(default=1024, gt=0)
     temperature: float | None = Field(None, ge=0, le=2)
     thinking: Literal["enabled", "disabled"] | None = None
+    token_estimator: Literal["bytes", "deepseek-v4"] = "bytes"
     run_cost: float | None = Field(None, gt=0)
     context_window: int = Field(1048576, gt=0)
     bind: str = "127.0.0.1"
@@ -302,6 +303,8 @@ class Span(Record):
     sent: int | None = Field(None, ge=0)
     received: int | None = Field(None, ge=0)
     cached: int | None = Field(None, ge=0)
+    estimated_input: int | None = Field(None, ge=0)
+    remaining_tokens: int | None = Field(None, ge=0)
 
 
 class Receipt(Record):

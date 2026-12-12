@@ -77,8 +77,14 @@ uv run atlaseval run configs/portable.yaml --allow-command
 
 - [试跑配置](../configs/pilot.yaml) 采用 [DeepSeek 中文价格页](https://api-docs.deepseek.com/zh-cn/quick_start/pricing) 在 2026-12-12 所列 `deepseek-flash` 高峰价。每百万 Token 的未命中输入、命中输入、输出分别按 2、0.04、8 元估算。未报告缓存拆分时全部按未命中估算。运行前请复核价格、上下文和服务商计费口径。
 - 预算在同一个运行进程内共享。发往提供商之前先为整个上下文窗口的输入和本次输出上限预留费用，完成后用实际回执结算。余额不足以预留时会提前拒绝请求。出现已转发但无法确认计费的请求时，停止继续放行并保留未结算金额。当前不会跨多个独立实验共用额度。
-- Token 限制采用请求字节数加余量做保守预检，再按提供商报告的实际值复核。预检可能提前拒绝，无法替代供应商 tokenizer 和账户硬限额。总账 `budget.json` 是模型费用估算，不包含沙箱、基础设施或第三方绕过网关的独立账单。
+- 选择 `token_estimator: deepseek-v4` 后，对文本请求的完整 JSON（含工具声明）使用 DeepSeek V4 分词，再预留 5% 加 64 个 Token。此估算无法精确复现上游聊天模板。未设置时通用网关继续用字节数加 64 做保守预检，长上下文可能提前触发限制。两种模式都按上游实际用量复核。总账 `budget.json` 是模型费用估算，不包含沙箱、基础设施或第三方绕过网关的独立账单。
 - 每个计量试次必须有网关模型请求证据。主机执行异常、缺失用量和缺失证据会标记未知。Agent 的明确错误、超时和个人预算用尽记失败。模型、CLI、沙箱、权限和服务价格的不同都会影响可比性。
+
+### 本地 Token 预检
+
+试跑和消融的默认配置需要先执行 `uv run --extra tokenizer atlaseval fetch-tokenizer`，只下载一次[官方离线分词器](https://api-docs.deepseek.com/zh-cn/quick_start/token_usage)。程序只提取并核验固定 SHA-256 的 tokenizer.json，不执行上游代码。也可用 `ATLAS_EVAL_V4_TOKENIZER` 指向同一数据文件。在运行和接入检查命令中保留 `--extra tokenizer`，缺失资源会在请求前报错。
+
+`trace.jsonl` 中模型事件的 `estimated_input` 是预留值，`sent` 是服务端回执值。预算事件记录拒绝原因、估算和仍可分配的 `remaining_tokens`。一次请求即使预估无法放行，已消耗总量仍可能小于标称上限。网关对本试次的永久拒绝返回 403，临时限流注入继续返回 429。费用放行依旧按整个上下文窗口预留，与文本估算无关。跨版本比较时请区分预检方法。
 
 ## 复核和回归
 

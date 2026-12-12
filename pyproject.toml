@@ -1,6 +1,6 @@
 [project]
 name = "atlaseval"
-version = "0.2.0"
+version = "0.2.1"
 description = "Reproducible software agent evaluation and runtime diagnostics"
 requires-python = ">=3.12"
 readme = "README.md"
@@ -8,6 +8,9 @@ dependencies = ["pydantic>=2.10,<3", "pyyaml>=6.0.2,<7", "typer>=0.15,<1"]
 
 [project.scripts]
 atlaseval = "atlaseval.cli:app"
+
+[project.optional-dependencies]
+tokenizer = ["tokenizers>=0.21,<0.24"]
 
 [dependency-groups]
 dev = ["pytest>=8.3,<10", "ruff>=0.11,<1"]

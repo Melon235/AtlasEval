@@ -138,6 +138,8 @@ def run(req: Request) -> Response:
             return Response(None, Execution.BUDGET, info, "atlas budget")
         if any(k in failure for k in ("sandbox", "preflight", "provider", "transport")):
             return Response(None, Execution.INFRA, info, "atlas provider or sandbox failure")
+        if failure in {"main_max_turns", "invalid_final_output", "acceptance_failed"}:
+            return Response(None, Execution.ERROR, info, "atlas: " + failure)
         return Response(None, Execution.ERROR, info, "atlas execution failed")
     # For live runs the Host seed is unchanged. Score the exported tree, never the seed.
     output: Path = run / "workspace" if scripted else session_path.parent / "workspace"

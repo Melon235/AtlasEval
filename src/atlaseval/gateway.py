@@ -18,6 +18,7 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from .domain import Agent, GatewayConfig, Span
 from .storage import fingerprint
+from .token_count import estimator
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -30,6 +31,7 @@ class Ledger:
 
     def __init__(self, config: GatewayConfig):
         self.config = config
+        self.estimate = estimator(config.token_estimator)
         self.lock = threading.RLock()
         self.spent = self.held = 0.0
         self.uncertain = False
@@ -156,11 +158,13 @@ class Meter:
         if cap < 1:
             raise ValueError("invalid output cap")
         # Conservative text preflight. Final compliance always uses reported usage.
-        estimated = len(json.dumps(body, ensure_ascii=False).encode()) + 64
+        estimated = self.ledger.estimate(body)
         limits = self.agent.limits
         with self.ledger.lock:
+            remaining = None
             if limits.tokens:
-                cap = min(cap, limits.tokens - self.tokens - self.pending - estimated)
+                remaining = max(0, limits.tokens - self.tokens - self.pending)
+                cap = min(cap, remaining - estimated)
             upper = self.ledger.reservation(max(cap, 0))
             if self.closed or time.monotonic() >= self.deadline:
                 self.blocked = "time"
@@ -176,7 +180,14 @@ class Meter:
             ):
                 self.blocked = "run_cost"
             if self.blocked or self.ledger.uncertain:
-                self.log("budget", self.blocked or "usage_unknown", "denied", body)
+                self.log(
+                    "budget",
+                    self.blocked or "usage_unknown",
+                    "denied",
+                    body,
+                    estimated_input=estimated,
+                    remaining_tokens=remaining,
+                )
                 return None
             body["max_tokens"] = cap
             fault = self.fault("model")
@@ -189,7 +200,10 @@ class Meter:
         started = time.monotonic()
         permit = self.admit(body)
         if permit is None:
-            return 429, {"error": {"message": "AtlasEval budget exhausted"}}
+            # A fixed trial cap cannot recover through the client's rate-limit retries.
+            return 403, {
+                "error": {"code": "trial_budget_exhausted", "message": "AtlasEval budget exhausted"}
+            }
         reserve, upper, fault = permit
         value = None
         billed = False
@@ -265,10 +279,10 @@ class Meter:
                 self.pending -= reserve
                 self.held -= upper
                 self.ledger.held -= upper
-                fields = {}
+                fields = {"estimated_input": reserve - body["max_tokens"]}
                 if value is not None:
                     sent, received, cached = value
-                    fields = dict(sent=sent, received=received, cached=cached)
+                    fields.update(sent=sent, received=received, cached=cached)
                     cost = self.ledger.price(sent, received, cached or 0)
                     self.cost += cost
                     self.ledger.spent += cost

@@ -2,7 +2,7 @@
 
 AtlasEval 是面向完整 Agent 的评测框架。提供任务、工作区和受控服务，记录 Agent 的模型调用、工具操作与委派，独立验证最终产物和可观测副作用。可以比较多个 Agent，也可以对同一个 Agent 的版本、并发度和重试策略做回归测试。
 
-**0.2.0** 支持 AtlasRuntime、Qwen Code、Kimi Code、外部命令、HTTP 服务和 Python 插件。Harbor 负责部分 Agent 的执行环境，AtlasEval 负责实验设计、证据、判分和统计。
+**0.2.1** 支持 AtlasRuntime、Qwen Code、Kimi Code、外部命令、HTTP 服务和 Python 插件。Harbor 负责部分 Agent 的执行环境，AtlasEval 负责实验设计、证据、判分和统计。
 
 [使用指南](docs/guide.md) · [设计草案](docs/design.md) · [框架调研与源码索引](docs/research.md) · [实验协议](docs/protocol.md) · [接入与扩展](docs/integration.md) · [第三方来源](THIRD_PARTY.md)
 
@@ -54,7 +54,8 @@ uv run atlaseval regrade runs/<实验目录> --trust-local
 ```bash
 uv run atlaseval run configs/atlas-smoke.yaml
 uv run atlaseval run configs/harbor-smoke.yaml
-uv run atlaseval check-backends configs/pilot.yaml --probe-docker
+uv run --extra tokenizer atlaseval fetch-tokenizer
+uv run --extra tokenizer atlaseval check-backends configs/pilot.yaml --probe-docker
 ```
 
 `check-backends` 检查命令是否存在，并用占位密钥调用 Harbor 的 `--dry-run`。它不会验证账号、模型可用性或沙箱服务。增加 `--probe-agents` 可在容器中运行两款实际 CLI 连接模拟模型。真实执行还需要显式 `--live` 和环境变量，可能产生费用，详见[接入说明](docs/integration.md)。
