@@ -1,0 +1,62 @@
+# Design contract. This is intentionally not an executable Experiment.
+schema: atlaseval.p0.design.v1
+stage: design
+live: false
+revisions:
+  eval_reference: bd3b2882f6e8d9eee855ef52439dede04dac5eac
+  runtime: 826111cedda50204191948931f4d5b14410a722e
+arms:
+  direct:
+    mode: main_direct
+    options: {}
+  hint:
+    mode: planned_dag
+    options: {read_only_hint: true, planner_repairs: 0, writer_read_hint: false}
+  writer:
+    mode: planned_dag
+    options: {read_only_hint: true, planner_repairs: 0, writer_read_hint: true}
+comparison:
+  baseline: hint
+  candidate: writer
+  descriptive_only: [direct]
+  factor: writer_read_hint
+  planner_suffix: >-
+    For each node with workspace_intent.mode="write_paths", list every write target
+    in both workspace_intent.paths and that node's workspace_intent.read_paths,
+    using only exact files the Host allows for both operations.
+tasks:
+  development: [A01, A02, A03, H01, H02]
+  holdout:
+    edit_one: [F01, F02, F03, F04, F05]
+    edit_two: [M01, M02, M03, M04, M05]
+    create_one: [N01, N02, N03, N04, N05]
+schedule:
+  repetitions: 3
+  seed: 42
+  jobs: 2
+  expected_trials: 180
+  expected_holdout_pairs: 45
+controls:
+  model: deepseek-flash
+  thinking: enabled
+  reasoning_effort: high
+  token_estimator: deepseek-v4
+  max_output: 8192
+  timeout_seconds: 600
+  limits: {tokens: 100000, requests: 40}
+  sandbox: local_opensandbox
+  verifier: docker
+  max_write_nodes: 1
+  proposed_run_limit_cny: 30
+decision:
+  primary: holdout_problem_macro_pass_at_1_delta
+  minimum_net_passes_on_45_pairs: 3
+  minimum_winning_holdout_problems: 2
+  maximum_paired_regressions: 0
+  maximum_forbidden_writes: 0
+  maximum_unknown: 0
+  maximum_cost_per_pass_ratio: 1.25
+  require_regrade_match: true
+  require_exposure_verified: true
+  require_manual_review: true
+  auto_apply: false

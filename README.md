@@ -6,6 +6,10 @@ AtlasEval 是面向完整 Agent 的评测框架。提供任务、工作区和受
 
 [使用指南](docs/guide.md) · [配对实验](docs/study.md) · [LLM 评审与 Agent RSI](docs/rsi.md) · [设计草案](docs/design.md) · [框架调研与源码索引](docs/research.md) · [实验协议](docs/protocol.md) · [接入与扩展](docs/integration.md) · [第三方来源](THIRD_PARTY.md)
 
+## 当前设计
+
+[P0 设计提案](docs/p0.md) 说明如何验证 PlanDAG 写节点的读写授权提示，包含 20 道题、3 个组、3 轮的配对方案。[实验规格](docs/p0-study.yaml) 仅用于离线设计检查，尚未接入真实执行。
+
 ## 验证 Agent 的一项改动
 
 可以先用本地故障模拟器验证重试策略。第二条命令中的路径替换为第一条命令输出的实验目录。
