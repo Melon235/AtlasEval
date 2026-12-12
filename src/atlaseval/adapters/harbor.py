@@ -130,7 +130,15 @@ def run(req: Request, *, dry_run: bool = False) -> Response:
             args.extend(["--agent-kwarg", "version=" + req.agent.version])
     # Harbor enforces the agent limit; its container setup has a separate watchdog.
     try:
-        code, _ = invoke(args, req.scratch, req.timeout if req.base_url else req.timeout + 600, env)
+        # Harbor handles SIGTERM by cancelling its trial and removing the Compose project.
+        # The metered gateway stops admitting requests at the original deadline.
+        code, _ = invoke(
+            args,
+            req.scratch,
+            req.timeout if req.base_url else req.timeout + 600,
+            env,
+            terminate_grace=30,
+        )
     except subprocess.TimeoutExpired as exc:
         if req.base_url:
             raise

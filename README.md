@@ -2,7 +2,7 @@
 
 AtlasEval 是面向完整 Agent 的评测框架。提供任务、工作区和受控服务，记录 Agent 的模型调用、工具操作与委派，独立验证最终产物和可观测副作用。可以比较多个 Agent，也可以对同一个 Agent 的版本、并发度和重试策略做回归测试。
 
-**0.2.1** 支持 AtlasRuntime、Qwen Code、Kimi Code、外部命令、HTTP 服务和 Python 插件。Harbor 负责部分 Agent 的执行环境，AtlasEval 负责实验设计、证据、判分和统计。
+**0.2.2** 支持 AtlasRuntime、Qwen Code、Kimi Code、外部命令、HTTP 服务和 Python 插件。Harbor 负责部分 Agent 的执行环境，AtlasEval 负责实验设计、证据、判分和统计。
 
 [使用指南](docs/guide.md) · [设计草案](docs/design.md) · [框架调研与源码索引](docs/research.md) · [实验协议](docs/protocol.md) · [接入与扩展](docs/integration.md) · [第三方来源](THIRD_PARTY.md)
 

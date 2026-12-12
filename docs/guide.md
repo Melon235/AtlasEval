@@ -101,4 +101,6 @@ uv run atlaseval compare runs/BASELINE runs/CANDIDATE --max-drop 0.02
 
 每个试次保留 `receipt.json`、`grade.json`、`trace.jsonl` 和 `analysis.json`。时间、工具成功、重复调用、故障恢复、缓存命中、上下文和委派指标均按可见证据计算。每个指标的 `n` 是有证据的试次数。失败标签列出观测到的事件和未通过的检查，根因需结合原始记录复核。对照重判使用 `atlaseval regrade`，不会再次调用 Agent。
 
+在 POSIX 系统上，AtlasEval 会在 Harbor 超时或被中断时先给 Harbor 发送 SIGTERM，留出最多 30 秒回收临时容器和网络。清理期间仍按原截止时间拒绝新的计量请求，超时后返回的文件不会得分。墙钟耗时包含清理时间。若 Harbor 未及时退出，AtlasEval 会强制结束进程组。遇到 Docker 服务异常或强制终止时，仍需检查该次试验的容器与网络是否已回收。
+
 已有 Harbor 作业可用 `atlaseval inspect-harbor JOB_DIR --output projection.json` 提取 ATIF 工具与用量，包括由外部基准产生的结果。上游 reward 独立保存，不混进 AtlasEval 自有判分。这个命令只读取本地作业，不会下载或执行 SWE-bench、Terminal-Bench 等外部题库。

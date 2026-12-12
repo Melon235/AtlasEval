@@ -23,7 +23,8 @@ def request(tmp_path, agent):
 def test_harbor_adapter_uses_exported_workspace(kind, monkeypatch, tmp_path):
     monkeypatch.setenv("DEEPSEEK_API_KEY", "unit-test-placeholder")
 
-    def invoke(args, cwd, timeout, env):
+    def invoke(args, cwd, timeout, env, *, terminate_grace):
+        assert terminate_grace == 30
         assert args[args.index("--agent") + 1] == {"qwen": "qwen-coder", "kimi": "kimi-code"}[kind]
         assert args[args.index("--model") + 1] == "deepseek/deepseek-chat"
         assert "unit-test-placeholder" not in str(args)
