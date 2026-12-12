@@ -96,6 +96,21 @@ def report(run_dir: Path):
         show(run_dir, render(run_dir))
 
 
+@app.command("review")
+def review(
+    run_dir: Path,
+    config: Path | None = None,
+    response: Path | None = None,
+    live: bool = False,
+):
+    """Export anonymized evidence, import --response, or request one --live review."""
+    from .review import run_review
+
+    with errors():
+        dest = run_review(run_dir, config=config, live=live, response=response)
+        typer.echo(f"Review: {dest}")
+
+
 @app.command("regrade")
 def rescore(
     run_dir: Path,

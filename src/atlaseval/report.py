@@ -130,6 +130,51 @@ def render(root: Path, output: Path | None = None) -> dict:
     table("配对结果", headers, rows)
     page.append(f"<p>{rule}</p>")
     lines.extend([rule, ""])
+    if exp.gateway and exp.gateway.thinking == "enabled":
+        thinking = []
+        for grade in grades:
+            r = grade.receipt
+            t = r.telemetry
+            calls = [
+                e
+                for e in r.trace
+                if e.source == "gateway" and e.kind == "model" and e.status == "ok"
+            ]
+            known = [e.reasoning_tokens for e in calls if e.reasoning_tokens is not None]
+            observed = sum(e.reasoning_observed is True for e in calls)
+            thinking.append(
+                [
+                    r.slot.id,
+                    r.slot.agent,
+                    r.slot.task,
+                    f"{observed} / {len(calls)}" if calls else "—",
+                    number(sum(known)) if known and len(known) == len(calls) else "—",
+                    number(t.planned_nodes),
+                    number(t.plan_waves),
+                    number(t.workers_completed),
+                    number(t.sealed_changes),
+                ]
+            )
+        table(
+            "思考用量与计划执行",
+            [
+                "试次",
+                "配置",
+                "任务",
+                "观测到思考 / 成功请求",
+                "思考 Token",
+                "冻结节点",
+                "波次",
+                "完成节点",
+                "封存改动",
+            ],
+            thinking,
+        )
+        note = (
+            "思考 Token 已计入输出。单次请求可为零，明细不完整时不计算合计。未冻结的图没有节点数。"
+        )
+        page.append(f"<p>{note}</p>")
+        lines.extend([note, ""])
     if any(s["behavior"] for _, s in summary["agents"].items()):
         indicators = {
             "tool_success": "工具成功",
