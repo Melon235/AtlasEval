@@ -32,6 +32,11 @@ def authorize(exp, live, allow_command, backends):
         if any(a.backend == "harbor" for a in exp.agents) and exp.gateway.bind == "127.0.0.1":
             raise ValueError("Harbor requires a Docker-reachable gateway bind and docker_host")
     for a in exp.agents:
+        positions = {(r.target, r.at) for r in a.faults}
+        for t in exp.tasks:
+            rules = exp.task_faults.get(t, atlasbench.intervention(t))
+            if any((r.target, r.at) in positions for r in rules):
+                raise ValueError("overlapping agent and task fault schedules")
         if a.backend in ("command", "http") or a.backend not in backends:
             if not allow_command:
                 raise ValueError(
@@ -51,9 +56,8 @@ def authorize(exp, live, allow_command, backends):
 def dispatch(req, backend, ledger):
     if not ledger:
         return backend(req), {}
-    agent = req.agent.model_copy(
-        update={"faults": [*atlasbench.intervention(req.task_id), *req.agent.faults]}
-    )
+    rules = atlasbench.intervention(req.task_id) if req.task_faults is None else req.task_faults
+    agent = req.agent.model_copy(update={"faults": [*rules, *req.agent.faults]})
     meter = Meter(ledger, agent, req.model, req.timeout)
     if ledger.uncertain:
         return Response(None, Execution.INFRA, note="previous usage unavailable"), {}

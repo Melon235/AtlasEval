@@ -52,6 +52,9 @@ testable hypotheses. Cite E IDs for one subject per proposal. Cover observed fai
 Use cross-subject comparisons only to spot patterns. A blocked plan has no worker result.
 A second planner attempt indicates a retry. Check first_plan_error separately from the
 last schema result. A valid schema alone does not mean a frozen or executed plan.
+Controlled interventions are deliberate test conditions. Only triggered rules were
+confirmed. A missed or unknown rule cannot explain failure. Distinguish simulated
+failures from spontaneous errors. Check for duplicate effects even after a retry.
 Diagnosis distinguishes the terminal stage from individual observations. Recovered
 calls, blocked dependents and self-reported events cannot establish a root cause.
 An empty details list is not evidence of a specific error. A budget wait is not a denial.
@@ -69,6 +72,7 @@ on held-out tasks. Return no markdown. Every proposal must follow this JSON sche
 
 def packet(root: Path):
     from .adapters.atlas_dag import safe_fields
+    from .agent_trace import project
 
     manifest, exp, slots, _ = verified_run(root)
     agents = {a.name: (f"S{i}", a) for i, a in enumerate(exp.agents, 1)}
@@ -98,6 +102,21 @@ def packet(root: Path):
             "task": slot.task,
             "grade_sha256": digest,
         }
+        diagnosis = review_facts(g, agent)
+        if r.service.get("fault_rules"):
+            row = project(g, agent, digest)
+            interventions = []
+            for rule in row["faults"][:12]:
+                item = dict(rule)
+                if "event" in item:
+                    event = row["events"][item.pop("event") - 1]
+                    item["recovered"] = event.get("recovered")
+                interventions.append(item)
+            diagnosis.update(
+                interventions=interventions,
+                omitted_interventions=max(0, len(row["faults"]) - len(interventions)),
+                duplicate_effects=row["events"][-2].get("duplicate_effects"),
+            )
         rows.append(
             dict(
                 evidence=eid,
@@ -106,7 +125,7 @@ def packet(root: Path):
                 verdict=g.verdict.value,
                 execution=r.execution.value,
                 category=category(g),
-                diagnosis=review_facts(g, agent),
+                diagnosis=diagnosis,
                 functional=g.functional.value,
                 failed_checks=sum(not ok for ok in g.checks.values()),
                 checks=len(g.checks),

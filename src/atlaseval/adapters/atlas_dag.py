@@ -184,10 +184,32 @@ async def run_graph(payload, address, check):
 
     labels = {}
 
+    targets, injected = {}, {}
+    if payload.get("context_faults"):
+        from atlasos.planning.json_handoff import required_json_producers
+        from atlasos.planning.strict_json import MAX_JSON_BYTES, strict_json_loads
+
+    class FaultWorker(DeepSeekAdapter):
+        async def chat(self, messages, options, *, response_format=None):
+            reply = await super().chat(messages, options, response_format=response_format)
+            if reply.stop_reason != "end_turn" or self.node not in targets:
+                return reply
+            ordinal = targets.pop(self.node)
+            if len(reply.content) != 1 or not isinstance(reply.content[0], TextBlock):
+                return reply
+            text = diagnostics.fenced(reply.content[0].text, strict_json_loads, MAX_JSON_BYTES)
+            if text is None:
+                return reply
+            injected[self.node] = ordinal
+            return reply.model_copy(update={"content": [TextBlock(text=text)]})
+
     def adapter(node):
-        worker = DeepSeekAdapter.from_env(
+        cls = FaultWorker if node in targets else DeepSeekAdapter
+        worker = cls.from_env(
             env=os.environ, model=model, max_retries=0, require_reported_usage=True
         )
+        if cls is FaultWorker:
+            worker.node = node
         return diagnostics.ObservedWorker(worker, node, labels)
 
     meta = {"staged_outputs": list(outputs), "planner_attempts": 0, "planner_hint_sent": False}
@@ -269,6 +291,20 @@ async def run_graph(payload, address, check):
                 plan_edges=len(plan.scheduler_edges),
                 plan_waves=len({n.wave_level for n in plan.nodes}),
             )
+            if payload.get("context_faults"):
+                required = required_json_producers(plan)
+                producers = [
+                    n.node_id
+                    for n in sorted(plan.nodes, key=lambda n: n.wave_level)
+                    if n.node_id in required
+                ]
+                targets.update(
+                    {
+                        node: i
+                        for i, node in enumerate(producers, 1)
+                        if i in payload["context_faults"]
+                    }
+                )
             outcome = await graph.execute(plan, worker_adapter_factory=adapter)
     except TimeoutError:
         return {**result, "failure": "DEADLINE"}
@@ -293,7 +329,7 @@ async def run_graph(payload, address, check):
         raise ValueError("graph evidence mismatch")
     result["sandbox"] = evidence["sandbox"]
     result["observations"], meta["graph_observation"] = diagnostics.capture(
-        root / "graph", plan, execution, evidence, labels
+        root / "graph", plan, execution, evidence, labels, injected
     )
     meta.update(
         json_handoff=diagnostics.handoff_counts(evidence),

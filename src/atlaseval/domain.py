@@ -46,13 +46,29 @@ class GatewayConfig(Record):
         return self
 
 
+FaultEffect = Literal[
+    "timeout",
+    "rate_limit",
+    "transient",
+    "lost_ack",
+    "deny",
+    "invalid_json",
+    "fence_json",
+    "drop_context",
+]
+
+
 class Fault(Record):
-    target: Literal["model", "tool", "worker", "write"]
+    target: Literal["model", "tool", "worker", "write", "context"]
     at: int = Field(default=1, gt=0)
-    effect: Literal["timeout", "rate_limit", "transient", "lost_ack", "deny"]
+    effect: FaultEffect
 
     @model_validator(mode="after")
     def valid_pair(self):
+        if (self.effect in {"fence_json", "drop_context"}) != (self.target == "context"):
+            raise ValueError("context requires fence_json or drop_context")
+        if self.effect == "invalid_json" and self.target != "model":
+            raise ValueError("invalid_json requires model")
         if self.effect == "lost_ack" and self.target != "write":
             raise ValueError("lost_ack requires write")
         return self
@@ -117,6 +133,21 @@ class Agent(Record):
 
     @model_validator(mode="after")
     def contract(self):
+        if len({(r.target, r.at) for r in self.faults}) != len(self.faults):
+            raise ValueError("duplicate fault target and position")
+        for rule in self.faults:
+            if (
+                rule.target == "context"
+                and self.kind != "lab"
+                and not (
+                    self.kind == "atlas"
+                    and self.mode == "planned_dag"
+                    and rule.effect == "fence_json"
+                )
+            ):
+                raise ValueError("context faults require lab or Atlas PlanDAG (fence_json only)")
+            if rule.effect == "invalid_json" and self.kind != "lab":
+                raise ValueError("invalid_json is restricted to the offline lab")
         if self.source:
             if self.kind not in {"command", "atlas", "atlas-offline"}:
                 raise ValueError("Git sources require command or Atlas")
@@ -179,7 +210,7 @@ class Agent(Record):
             raise ValueError("unsupported adapter options")
         if self.kind == "lab":
             if (
-                set(self.options) - {"dedupe", "redundant", "retries"}
+                set(self.options) - {"dedupe", "redundant", "retries", "handoffs"}
                 or any(type(v) is not bool for k, v in self.options.items() if k != "retries")
                 or type(self.options.get("retries", 1)) is not int
                 or not 0 <= self.options.get("retries", 1) <= 10
@@ -245,7 +276,7 @@ class PairedStudy(Record):
         elif base.mode == "main_dynamic":
             defaults = {"workers": 2}
         elif base.kind == "lab":
-            defaults = {"retries": 1, "dedupe": True, "redundant": False}
+            defaults = {"retries": 1, "dedupe": True, "redundant": False, "handoffs": False}
         a, b = defaults | base.options, defaults | candidate.options
         changed = [
             k
@@ -279,6 +310,8 @@ class Experiment(Record):
     verifier: Literal["trusted", "docker"] = "docker"
     model: str | None = None
     study: PairedStudy | None = None
+    # Explicit per-task schedules replace the built-in reliability intervention.
+    task_faults: dict[Name, list[Fault]] = Field(default_factory=dict)
 
     @model_validator(mode="after")
     def check_matrix(self):
@@ -288,6 +321,22 @@ class Experiment(Record):
             raise ValueError("duplicate task or agent name")
         if set(self.cases) - set(self.tasks):
             raise ValueError("unused case")
+        if self.task_faults:
+            if not set(self.task_faults) <= set(self.tasks) or any(
+                a.kind != "lab" for a in self.agents
+            ):
+                raise ValueError("task_faults require known tasks and offline lab agents")
+            for rules in self.task_faults.values():
+                if len({(r.target, r.at) for r in rules}) != len(rules):
+                    raise ValueError("duplicate task fault target and position")
+        for a in self.agents:
+            rules = [*a.faults, *(r for group in self.task_faults.values() for r in group)]
+            if (
+                a.kind == "lab"
+                and any(r.target == "context" for r in rules)
+                and not a.options.get("handoffs")
+            ):
+                raise ValueError("context faults require handoffs: true on lab agents")
         if self.study:
             self.study.check(self.agents, self.tasks)
         if (
@@ -446,6 +495,7 @@ class Span(Record):
     parent: str | None = None
     source: str = "adapter"
     node_index: int | None = Field(None, ge=1)
+    step_index: int | None = Field(None, ge=1)
     diagnostic_code: (
         Literal[
             "OK",
@@ -479,6 +529,8 @@ class Span(Record):
         | None
     ) = None
     recovered: bool | None = None
+    fault_effect: FaultEffect | None = None
+    fault_at: int | None = Field(None, ge=1)
     time_ms: int | None = Field(None, ge=0)
     duration_ms: int | None = Field(None, ge=0)
     status: Literal["ok", "error", "denied", "invalid", "unknown", "fault", "retry"] = "unknown"

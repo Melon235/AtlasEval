@@ -1,0 +1,24 @@
+# Fully offline with the same schedule on both arms.
+name: trace-study
+tasks: [tools01, tools02, tools03, tools04, tools05, reliability02, reliability03, reliability04]
+study:
+  baseline: once
+  candidates: [retry]
+  holdout_tasks: [tools03, reliability03, reliability04]
+model: synthetic
+gateway:
+  provider: offline
+  input_per_million: 2
+  output_per_million: 8
+  max_output: 64
+  context_window: 4096
+agents:
+  - {name: once, kind: lab, options: {handoffs: true, retries: 0}}
+  - {name: retry, kind: lab, options: {handoffs: true, retries: 1}}
+task_faults:
+  tools01: [{target: model, effect: invalid_json}]
+  tools02: [{target: context, effect: fence_json}]
+  tools03: [{target: context, effect: drop_context}]
+  tools04: [{target: tool, effect: transient}]
+jobs: 2
+verifier: trusted

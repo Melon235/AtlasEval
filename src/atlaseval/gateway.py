@@ -111,14 +111,32 @@ class Meter:
             op = body.get("op")
             if (
                 not isinstance(op, str)
-                or op not in {"read", "worker", "write", "status"}
+                or (
+                    op not in {"read", "worker", "write", "status"}
+                    and not (
+                        op == "context"
+                        and self.agent.kind == "lab"
+                        and self.agent.options.get("handoffs")
+                    )
+                )
                 or not isinstance(body.get("key"), str)
             ):
                 self.log("tool", "unknown", "invalid", body)
                 return 400, {"error": "invalid tool arguments"}
-            kind = op if op in ("worker", "write") else "tool"
+            kind = op if op in ("worker", "write", "context") else "tool"
             fault = self.fault(kind)
             key = body["key"]
+            injected = dict(fault_effect=fault, fault_at=self.counts[kind]) if fault else {}
+            if op == "context":
+                # Separate, side-effect-free delivery after a completed worker.
+                if ["worker", fingerprint(key)] not in self.operations:
+                    self.log("context", op, "invalid", body)
+                    return 400, {"error": "no completed worker"}
+                data = json.dumps({"key": key})
+                if fault == "fence_json":
+                    data = "```json\n" + data + "\n```"
+                self.log(kind, op, "fault" if fault else "ok", body, **injected)
+                return 200, {} if fault == "drop_context" else {"handoff": data}
             if op == "write" and fault in (None, "lost_ack"):
                 dedupe = body.get("idempotency_key")
                 if dedupe is not None and not isinstance(dedupe, str):
@@ -130,7 +148,7 @@ class Meter:
                         self.touched[dedupe] = True
             if fault is None and op in ("worker", "read"):
                 self.operations.append([op, fingerprint(key)])
-            self.log(kind, op, "fault" if fault else "ok", body)
+            self.log(kind, op, "fault" if fault else "ok", body, **injected)
             if fault:
                 return fault_reply(fault)
             return 200, {
@@ -233,7 +251,7 @@ class Meter:
             self.pending += estimated + cap
             self.held += upper
             self.ledger.held += upper
-            return estimated + cap, upper, fault
+            return estimated + cap, upper, fault, self.counts["model"]
 
     def chat(self, body):
         started = time.monotonic()
@@ -248,15 +266,24 @@ class Meter:
             return 403, {
                 "error": {"code": "trial_budget_exhausted", "message": "AtlasEval budget exhausted"}
             }
-        reserve, upper, fault = permit
+        reserve, upper, fault, ordinal = permit
+        if fault:
+            extra.update(fault_effect=fault, fault_at=ordinal)
         value = None
         billed = False
         code = 502
         try:
-            if fault:
-                return fault_reply(fault)
+            if fault and fault != "invalid_json":
+                code, error = fault_reply(fault)
+                return code, error
             if self.cfg.provider == "offline":
                 code, payload = mock_completion(body)
+                if self.agent.kind == "lab" and not body.get("stream"):
+                    reply = json.loads(payload)
+                    reply["choices"][0]["message"]["content"] = (
+                        '{"ready":' if fault == "invalid_json" else '{"ready":true}'
+                    )
+                    payload = json.dumps(reply).encode()
             else:
                 url = os.environ.get(self.cfg.url_env, "https://api.deepseek.com").rstrip("/")
                 parsed = urlsplit(url)
@@ -333,8 +360,7 @@ class Meter:
                 self.held -= upper
                 self.ledger.held -= upper
                 fields = {"estimated_input": reserve - body["max_tokens"], **extra}
-                if not fault:
-                    fields["http_status"] = code
+                fields["http_status"] = code
                 if value is not None:
                     sent, received, cached = value
                     fields.update(sent=sent, received=received, cached=cached)
@@ -355,8 +381,8 @@ class Meter:
                 self.ledger.settled.notify_all()
                 self.log(
                     "model",
-                    fault or self.model,
-                    "fault" if fault else ("ok" if value else "error"),
+                    self.model if value else (fault or self.model),
+                    "ok" if value else ("fault" if fault else "error"),
                     body,
                     started,
                     **fields,

@@ -210,6 +210,49 @@ def diagnose(run_dir: Path, regrade: Path | None = None, out: Path | None = None
             raise typer.Exit(2)
 
 
+@app.command("trace")
+def trace_command(
+    run_dir: Path,
+    regrade: Path | None = None,
+    out: Path | None = None,
+    legacy: bool = typer.Option(False, "--legacy", help="Allow unsealed schema 1/2 archives."),
+):
+    """Verify and project a run into a private, offline AgentTrace viewer and JSONL."""
+    from .agent_trace import publish
+
+    with errors():
+        dest, summary = publish(run_dir, regrade, out, legacy=legacy)
+        typer.echo(f"AgentTrace: {dest / 'report.html'}")
+        typer.echo(json.dumps(summary, sort_keys=True))
+        if summary["verdicts"].get("unknown"):
+            raise typer.Exit(2)
+
+
+@app.command("replay")
+def replay_command(
+    run_dir: Path,
+    trial: str | None = None,
+    out: Path | None = None,
+    clean: bool = typer.Option(False, "--clean", help="Remove all interventions."),
+    inject: list[str] | None = typer.Option(
+        None, "--inject", help="Replace all rules with TARGET:EFFECT[:AT]. Repeat to combine."
+    ),
+):
+    """Re-execute a sealed offline lab run or trial into an independent directory."""
+    from .replay import parse_rule, replay
+
+    with errors():
+        dest, summary = replay(
+            run_dir, out=out, trial=trial, clean=clean, inject=[parse_rule(s) for s in inject or []]
+        )
+        typer.echo(f"Replay: {dest / summary['viewer']}")
+        typer.echo(f"{summary['mode']} · {summary['same']}/{summary['trials']} matched")
+        if summary["unknown"]:
+            raise typer.Exit(2)
+        if summary["mode"] == "exact" and summary["same"] != summary["trials"]:
+            raise typer.Exit(1)
+
+
 @app.command("review")
 def review(
     run_dir: Path,

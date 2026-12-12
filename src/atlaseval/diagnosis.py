@@ -142,6 +142,14 @@ def inspect_grade(grade, agent):
     r, t = grade.receipt, grade.receipt.telemetry
     graph = agent.kind == "atlas" and agent.mode == "planned_dag"
     stage, code = _primary(grade, graph)
+    if agent.kind == "lab" and code == "AGENT_ERROR":
+        stage, code = {
+            "model request failed": ("model", "MODEL_REQUEST_FAILED"),
+            "worker unavailable": ("worker", "WORKER_UNAVAILABLE"),
+            "invalid worker handoff": ("context", "CONTEXT_INVALID"),
+            "tool unavailable": ("tool", "TOOL_UNAVAILABLE"),
+            "write unconfirmed": ("delivery", "WRITE_UNCONFIRMED"),
+        }.get(r.note, (stage, code))
     events = _events(r, graph)
     tools = [e for e in events if e["kind"] in {"tool", "write"}]
     failed_nodes = {

@@ -8,5 +8,6 @@ uv run --frozen atlaseval plan configs/pilot.yaml > /dev/null
 smoke_root=$(mktemp -d)
 uv run --frozen atlaseval run configs/portable.yaml --out "$smoke_root" --allow-command --fail-on-failure
 uv run --frozen atlaseval diagnose "$smoke_root"/portable-*/
+uv run --frozen atlaseval trace "$smoke_root"/portable-*/
 uv run --frozen atlaseval dashboard --root "$smoke_root"
 uv build --offline

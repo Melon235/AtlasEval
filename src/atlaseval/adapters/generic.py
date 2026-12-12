@@ -95,6 +95,9 @@ def external(req: Request) -> Response:
             if "args" in event:
                 event["signature"] = fingerprint(event.pop("args"))
             event["source"] = "self-reported"
+            # Only the harness may attribute a controlled intervention.
+            event.pop("fault_effect", None)
+            event.pop("fault_at", None)
             req.spans.append(Span.model_validate(event))
         info = Telemetry.model_validate(data.get("telemetry", {}))
     except (TypeError, ValueError, OSError):
@@ -106,15 +109,24 @@ def lab(req: Request) -> Response:
     """Deterministic resilient client; deliberately has no access to the expected answer."""
     start = time.monotonic()
 
-    def call(path, body):
+    def call(path, body, *, expected=None):
         for _ in range(1 + int(req.agent.options.get("retries", 1))):
             try:
-                return post(
+                result = post(
                     req.base_url + path,
                     body,
                     max(0.1, req.timeout - (time.monotonic() - start)),
                     req.token,
                 )
+                if expected == "model":
+                    if json.loads(result["choices"][0]["message"]["content"]) != {"ready": True}:
+                        continue
+                elif expected == "context":
+                    if json.loads(result["handoff"]) != {"key": body["key"]}:
+                        continue
+                return result
+            except (ValueError, KeyError, TypeError, IndexError):
+                continue
             except HTTPError as exc:
                 if exc.code == 403:
                     break
@@ -123,6 +135,7 @@ def lab(req: Request) -> Response:
     if not call(
         "/chat/completions",
         {"model": req.model, "messages": [{"role": "user", "content": req.prompt}]},
+        expected="model",
     ):
         return Response(None, Execution.ERROR, note="model request failed")
     job = json.loads((req.workspace / "job.json").read_text())
@@ -130,6 +143,10 @@ def lab(req: Request) -> Response:
     for k in job["keys"]:
         if not call("/tools", {"op": "worker", "key": k}):
             return Response(None, Execution.ERROR, note="worker unavailable")
+        if req.agent.options.get("handoffs") and not call(
+            "/tools", {"op": "context", "key": k}, expected="context"
+        ):
+            return Response(None, Execution.ERROR, note="invalid worker handoff")
         item = call("/tools", {"op": "read", "key": k})
         if not item:
             return Response(None, Execution.ERROR, note="tool unavailable")

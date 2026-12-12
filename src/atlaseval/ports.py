@@ -4,7 +4,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Protocol
 
-from .domain import Agent, Execution, Span, Telemetry
+from .domain import Agent, Execution, Fault, Span, Telemetry
 
 
 @dataclass(frozen=True)
@@ -23,6 +23,7 @@ class Request:
     key_env: str = "DEEPSEEK_API_KEY"
     source_root: Path | None = None
     write_paths: tuple[str, ...] = ()
+    task_faults: list[Fault] | None = None
 
 
 @dataclass(frozen=True)

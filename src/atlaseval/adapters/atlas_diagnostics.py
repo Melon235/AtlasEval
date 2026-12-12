@@ -213,7 +213,60 @@ def handoff_counts(evidence):
     return counts
 
 
-def capture(root, plan, execution, evidence, labels):
+def fenced(text, loads, limit):
+    """Corrupt just the wrapper of a valid, bounded terminal value."""
+    try:
+        loads(text)
+    except ValueError:
+        return None
+    wrapped = "```json\n" + text + "\n```"
+    return wrapped if len(wrapped.encode()) <= limit else None
+
+
+def handoff_events(plan, execution, evidence, injected):
+    records = evidence.get("execution")
+    for idx, n in enumerate(sorted(plan.nodes, key=lambda n: n.wave_level), 1):
+        node = n.node_id
+        row = records.get(node) if isinstance(records, dict) else None
+        check = row.get("json_handoff") if isinstance(row, dict) else None
+        if not isinstance(check, dict) and node not in injected:
+            continue
+        status, code = "unknown", "UNKNOWN"
+        recovered = None
+        if isinstance(check, dict) and type(check.get("attempted")) is bool:
+            state = check.get("status")
+            if state == "corrected" and check["attempted"]:
+                status, code, recovered = "invalid", "CONTEXT_INVALID", True
+            elif (
+                state == "not_needed"
+                and execution.nodes[node].status == "completed"
+                and node not in injected
+            ):
+                status, code = "ok", "OK"
+            elif state in (
+                "not_eligible",
+                "disabled",
+                "invalid_correction",
+                "payload_changed",
+                "tool_blocked",
+                "incomplete",
+            ):
+                status, code, recovered = "invalid", "CONTEXT_INVALID", False
+        fault = (
+            {"fault_effect": "fence_json", "fault_at": injected[node]} if node in injected else {}
+        )
+        yield dict(
+            node=idx,
+            kind="context",
+            name="json_handoff",
+            status=status,
+            code=code,
+            recovered=recovered,
+            **fault,
+        )
+
+
+def capture(root, plan, execution, evidence, labels, injected=None):
     # Observation must never determine whether the underlying task passed.
     state = "partial" if evidence.get("trajectory_failures") else "complete"
     denied = {}
@@ -225,6 +278,7 @@ def capture(root, plan, execution, evidence, labels):
             state = "partial"
     try:
         events = project(plan, execution, actions, labels, denied)
+        events.extend(handoff_events(plan, execution, evidence, injected or {}))
     except (KeyError, TypeError, ValueError, AttributeError):
         return [], "unavailable"
     if any(e["code"] == "UNKNOWN" for e in events):

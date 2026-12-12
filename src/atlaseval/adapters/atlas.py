@@ -163,6 +163,7 @@ def host_call(req: Request, root: Path, env: dict, *, check=False):
         "write_paths": list(req.write_paths),
         "timeout": req.timeout,
         **req.agent.options,
+        "context_faults": [rule.at for rule in req.agent.faults if rule.target == "context"],
     }
     if req.source_root:
         env = _pinned_env(env)
@@ -174,11 +175,13 @@ def graph_spans(events):
     for idx, item in enumerate(events, 1):
         node = item["node"]
         worker = item["kind"] == "worker"
-        known = (
-            {"reader", "writer", "final"} if worker else {"file_read", "file_write", "file_edit"}
-        )
+        known = {
+            "worker": {"reader", "writer", "final"},
+            "tool": {"file_read", "file_write", "file_edit"},
+            "context": {"json_handoff"},
+        }[item["kind"]]
         yield Span(
-            kind="worker" if worker else "tool",
+            kind=item["kind"],
             source="atlas-dag",
             span_id=f"n{node}" if worker else f"a{idx}",
             parent=None if worker else f"n{node}",
@@ -187,6 +190,8 @@ def graph_spans(events):
             node_index=node,
             diagnostic_code=item["code"],
             recovered=item.get("recovered"),
+            fault_effect=item.get("fault_effect"),
+            fault_at=item.get("fault_at"),
         )
 
 

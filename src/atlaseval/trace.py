@@ -56,15 +56,54 @@ def atlas_spans(session):
             )
 
 
+def _result_status(result):
+    # ATIF payload text and tool-specific return values are deliberately opaque.
+    flags = set()
+    for row in (result, result.get("extra")):
+        if not isinstance(row, dict):
+            continue
+        if "is_error" in row:
+            if type(row["is_error"]) is not bool:
+                return "unknown"
+            flags.add(row["is_error"])
+        if "exit_code" in row:
+            if type(row["exit_code"]) is not int:
+                return "unknown"
+            flags.add(row["exit_code"] != 0)
+    return ("error" if True in flags else "ok") if len(flags) == 1 else "unknown"
+
+
 def atif_spans(path):
     if path.is_file() and not path.is_symlink():
         try:
-            for step in read_json(path)["steps"]:
-                for call in step.get("tool_calls") or []:
+            for i, step in enumerate(read_json(path)["steps"], 1):
+                if not isinstance(step, dict):
+                    continue
+                calls = [c for c in step.get("tool_calls") or [] if isinstance(c, dict)]
+                ids = Counter(
+                    c["tool_call_id"] for c in calls if isinstance(c.get("tool_call_id"), str)
+                )
+                obs = step.get("observation")
+                results = obs.get("results") if isinstance(obs, dict) else None
+                matched = {}
+                for row in results if isinstance(results, list) else []:
+                    key = row.get("tool_call_id") if isinstance(row, dict) else None
+                    if isinstance(key, str) and key and ids[key] == 1:
+                        matched[key] = "unknown" if key in matched else _result_status(row)
+                for call in calls:
                     sig = fingerprint(call["arguments"]) if "arguments" in call else None
-                    yield Span(
-                        kind="tool", name=call["function_name"], signature=sig, source="atif"
-                    )
+                    key = call.get("tool_call_id")
+                    status = matched.get(key, "unknown") if isinstance(key, str) else "unknown"
+                    name = call.get("function_name")
+                    if isinstance(name, str):
+                        yield Span(
+                            kind="tool",
+                            name=name[:140],
+                            signature=sig,
+                            source="atif",
+                            step_index=i,
+                            status=status,
+                        )
         except (ValueError, KeyError, TypeError, AttributeError):
             return
 
@@ -98,7 +137,11 @@ def analyze(grade, task, window=None):
     peaks = [s.sent for s in models if s.sent is not None]
     if r.telemetry.main_peak_tokens is not None:
         peaks.append(r.telemetry.main_peak_tokens)
-    faulty = [s for s in spans if s.status == "fault"]
+    faulty = [
+        s
+        for s in spans
+        if s.source in {"gateway", "atlas-dag"} and (s.status == "fault" or s.fault_effect)
+    ]
     repeated = sum(1 for i in range(2, len(known)) if known[i] == known[i - 1] == known[i - 2])
     labels = []
     if r.execution != Execution.COMPLETED:
@@ -118,7 +161,11 @@ def analyze(grade, task, window=None):
             labels.append("repeated_call_observed")
         if not labels:
             labels.append("behavior_mismatch")
-    evidence = [s.span_id for s in spans if s.status in {"denied", "error", "invalid", "fault"}]
+    evidence = [
+        s.span_id
+        for s in spans
+        if s.fault_effect or s.status in {"denied", "error", "invalid", "fault"}
+    ]
     return {
         "categories": labels,
         "evidence": evidence,

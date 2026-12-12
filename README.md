@@ -2,9 +2,9 @@
 
 AtlasEval 是面向完整 Agent 的评测框架。提供任务、工作区和受控服务，记录 Agent 的模型调用、工具操作与委派，独立验证最终产物和可观测副作用。可以比较多个 Agent，也可以对同一个 Agent 的版本、并发度和重试策略做回归测试。
 
-**0.7.0** 支持 AtlasRuntime、Qwen Code、Kimi Code、外部命令、HTTP 服务和 Python 插件。Harbor 负责部分 Agent 的执行环境，AtlasEval 负责实验设计、证据、判分和统计。
+**0.8.0** 支持 AtlasRuntime、Qwen Code、Kimi Code、外部命令、HTTP 服务和 Python 插件。Harbor 负责部分 Agent 的执行环境，AtlasEval 负责实验设计、证据、判分和统计。
 
-[使用指南](docs/guide.md) · [配对实验](docs/study.md) · [LLM 评审与 Agent RSI](docs/rsi.md) · [设计草案](docs/design.md) · [框架调研与源码索引](docs/research.md) · [实验协议](docs/protocol.md) · [接入与扩展](docs/integration.md) · [第三方来源](THIRD_PARTY.md)
+[使用指南](docs/guide.md) · [执行轨迹与故障重放](docs/trace.md) · [配对实验](docs/study.md) · [LLM 评审与 Agent RSI](docs/rsi.md) · [设计草案](docs/design.md) · [框架调研与源码索引](docs/research.md) · [实验协议](docs/protocol.md) · [接入与扩展](docs/integration.md) · [第三方来源](THIRD_PARTY.md)
 
 ## 一份配置完成双版本对照
 
@@ -18,6 +18,19 @@ uv run --no-sync atlaseval evaluate configs/study.yaml
 - [Git 双版本离线验收](configs/git-smoke.yaml) 使用本机两个完整提交，各自在独立副本中运行，不切换分支。支持 AtlasRuntime 和遵循 JSON 协议的本地命令。只在信任所选代码时加 `--allow-command`。
 - [PlanDAG 版本对照](configs/git-plandag.yaml) 使用高强度思考和显式共享账户。必须指定 `--live` 才会发起付费评测。可选的[评审配置](configs/git-reviewer.yaml)与执行端共用账户。
 - `atlaseval verify` 离线核对封存证据。严格的 `compare` 只比较相同配置的完整记录，改动版本或选项时请预先声明配对方案。旧记录仍可以查看和诊断。
+
+## 查看执行链和重放故障
+
+`evaluate` 会把可交互的执行轨迹加入实验首页。也可用 `uv run atlaseval trace "$RUN"` 从完成的实验导出离线 HTML、逐试次 JSONL 和总表。AtlasRuntime、Qwen Code、Kimi Code 和通用适配器共用事件格式。记录会区分网关观测、运行时事件、ATIF 和 Agent 自报，缺失结果保留为未知。
+
+[离线校准实验](configs/trace-study.yaml) 对比两种重试策略，覆盖模型、工具、工作节点、交接和写入故障。以下示例在独立目录复现整个实验，再去掉故障做对照。真实 Agent 的记录可以逐事件回看，`replay` 仅重跑受支持的离线模拟器。详见[故障配置与证据格式](docs/trace.md)。
+
+```bash
+OUT=$(mktemp -d)
+uv run atlaseval evaluate configs/trace-study.yaml --out "$OUT"
+uv run atlaseval replay "$OUT"/trace-study-*
+uv run atlaseval replay "$OUT"/trace-study-* --clean
+```
 
 ## 从失败试次定位故障
 

@@ -93,6 +93,7 @@ def attempt(
                 exp.timeout_seconds,
                 exp.model,
                 task.id,
+                task_faults=exp.task_faults.get(task.id),
                 source_root=tree.export(scratch / "source") if tree else None,
                 new_paths=tuple(n for n in task.allowed if not (work / n).exists()),
                 write_paths=tuple(task.allowed),

@@ -69,7 +69,9 @@ uv run atlaseval run configs/portable.yaml --allow-command
 
 ## 预算与故障
 
-`gateway.provider: offline` 使用固定的模拟模型回执和本机工具服务。所有显示的合成费用只用于验证计量逻辑。模型故障发生在转发之前。配置示例为 `faults: [{target: model, at: 1, effect: rate_limit}]`。故障目标可以是 model、worker、tool 或 write，响应支持 429、503、504、403 和写入成功后丢失确认。超时注入返回 504，用来验证客户端恢复策略。真实端到端时延需另测。
+`gateway.provider: offline` 使用固定的模拟模型回执和本机工具服务。所有显示的合成费用只用于验证计量逻辑。网关会在转发之前模拟传输故障。配置示例为 `faults: [{target: model, at: 1, effect: rate_limit}]`。故障目标可以是 model、worker、tool 或 write，响应支持 429、503、504、403 和写入成功后丢失确认。超时注入返回 504，用来验证客户端恢复策略。真实端到端时延需另测。
+
+[轨迹与重放](trace.md) 还支持离线模型返回内容格式错误、节点交接丢失和 JSON 围栏。支持该协议的 Atlas PlanDAG 可在评测适配器中注入一次交接格式错误。
 
 `provider: openai` 表示兼容 Chat Completions 的付费上游。需要 `--live`、环境变量中的密钥、价格和总上限。服务端强制使用实验模型，限制单请求输出，保留实际返回的模型标识。流式帧缓冲至用量结算后再返回，不宜用来衡量首字延迟。
 
