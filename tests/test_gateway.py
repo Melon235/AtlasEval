@@ -194,3 +194,59 @@ def test_v4_text_estimate_does_not_truncate(tmp_path, monkeypatch):
     small = estimate(data())
     large = estimate(data(tools=[{"name": "run", "description": "atlas " * 1000}]))
     assert large - small >= 1050 and large < 1500
+
+
+@pytest.mark.parametrize("settles,expected", [(True, 200), (False, 403)])
+def test_chat_waits_for_global_reservation_and_rechecks_budget(monkeypatch, settles, expected):
+    from atlaseval import gateway
+
+    # The full-window reservation is 0.00216, the actual completion costs 0.00003216.
+    shared = ledger(run_cost=0.0022 if settles else 0.00217)
+    first, second = meter(shared), meter(shared)
+    entered = threading.Event()
+    queued = threading.Event()
+    release = threading.Event()
+    original = gateway.mock_completion
+    wait = shared.settled.wait
+
+    def observe(timeout):
+        queued.set()
+        return wait(timeout)
+
+    def pause(body):
+        entered.set()
+        assert release.wait(3)
+        return original(body)
+
+    monkeypatch.setattr(shared.settled, "wait", observe)
+    monkeypatch.setattr(gateway, "mock_completion", pause)
+    with ThreadPoolExecutor(2) as pool:
+        a = pool.submit(first.chat, data())
+        assert entered.wait(2)
+        b = pool.submit(second.chat, data())
+        try:
+            assert queued.wait(2)
+            assert not b.done() and second.held == 0
+        finally:
+            release.set()
+        assert a.result()[0] == 200 and b.result()[0] == expected
+    assert shared.spent <= shared.config.run_cost and shared.held == pytest.approx(0)
+    if settles:
+        assert second.blocked is None and second.counts["model"] == 1
+        assert [s.name for s in second.trace if s.kind == "budget"] == ["reservation_wait"]
+    else:
+        assert second.counts["model"] == 0 and second.blocked == "run_cost"
+
+
+def test_queued_request_expires_or_stops_when_usage_unknown():
+    import time
+
+    shared = ledger(run_cost=0.0022)
+    assert meter(shared).admit(data()) is not None
+    trial = meter(shared)
+    trial.deadline = time.monotonic() + 0.025
+    assert trial.chat(data())[0] == 403 and trial.blocked == "time"
+    shared.uncertain = True
+    other = meter(shared)
+    assert other.chat(data())[0] == 403 and other.trace[-1].name == "usage_unknown"
+    assert other.held == 0 and other.tokens == 0

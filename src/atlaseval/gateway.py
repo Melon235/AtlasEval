@@ -34,6 +34,7 @@ class Ledger:
         self.config = config
         self.estimate = estimator(config.token_estimator)
         self.lock = threading.RLock()
+        self.settled = threading.Condition(self.lock)
         self.spent = self.held = 0.0
         self.uncertain = False
 
@@ -136,7 +137,7 @@ class Meter:
                 "value": key.upper(),
             }
 
-    def admit(self, body):
+    def admit(self, body, *, wait=False):
         cfg = self.cfg
         messages = body["messages"]
         if not isinstance(messages, list) or not messages:
@@ -168,25 +169,40 @@ class Meter:
         # Conservative text preflight. Final compliance always uses reported usage.
         estimated = self.ledger.estimate(body)
         limits = self.agent.limits
-        with self.ledger.lock:
-            remaining = None
-            if limits.tokens:
-                remaining = max(0, limits.tokens - self.tokens - self.pending)
-                cap = min(cap, remaining - estimated)
-            upper = self.ledger.reservation(max(cap, 0))
-            if self.closed or time.monotonic() >= self.deadline:
-                self.blocked = "time"
-            elif limits.requests and self.counts["model"] >= limits.requests:
-                self.blocked = "requests"
-            elif cap <= 0:
-                self.blocked = "tokens"
-            elif limits.cost and self.cost + self.held + upper > limits.cost:
-                self.blocked = "cost"
-            elif (
-                self.ledger.config.run_cost
-                and self.ledger.spent + self.ledger.held + upper > cfg.run_cost
-            ):
-                self.blocked = "run_cost"
+        requested = cap
+        queued = None
+        with self.ledger.settled:
+            while True:
+                remaining = None
+                cap = requested
+                if limits.tokens:
+                    remaining = max(0, limits.tokens - self.tokens - self.pending)
+                    cap = min(cap, remaining - estimated)
+                upper = self.ledger.reservation(max(cap, 0))
+                time_left = self.deadline - time.monotonic()
+                if self.closed or time_left <= 0:
+                    self.blocked = "time"
+                elif self.blocked or self.ledger.uncertain:
+                    break
+                elif limits.requests and self.counts["model"] >= limits.requests:
+                    self.blocked = "requests"
+                elif cap <= 0:
+                    self.blocked = "tokens"
+                elif limits.cost and self.cost + self.held + upper > limits.cost:
+                    self.blocked = "cost"
+                elif cfg.run_cost and self.ledger.spent + self.ledger.held + upper > cfg.run_cost:
+                    # Only temporary contention can be resolved by another request.
+                    # Release the lock while waiting, then check every limit again.
+                    if (
+                        wait
+                        and self.ledger.held > 1e-9
+                        and self.ledger.spent + upper <= cfg.run_cost
+                    ):
+                        queued = queued or time.monotonic()
+                        self.ledger.settled.wait(time_left)
+                        continue
+                    self.blocked = "run_cost"
+                break
             if self.blocked or self.ledger.uncertain:
                 self.log(
                     "budget",
@@ -197,6 +213,8 @@ class Meter:
                     remaining_tokens=remaining,
                 )
                 return None
+            if queued is not None:
+                self.log("budget", "reservation_wait", "ok", body, started=queued)
             body["max_tokens"] = cap
             fault = self.fault("model")
             self.pending += estimated + cap
@@ -211,7 +229,7 @@ class Meter:
         if thinking and isinstance(body.get("messages"), list):
             with self.ledger.lock:
                 extra["history_restored"] = self.history.restore(body["messages"])
-        permit = self.admit(body)
+        permit = self.admit(body, wait=True)
         if permit is None:
             # A fixed trial cap cannot recover through the client's rate-limit retries.
             return 403, {
@@ -321,6 +339,7 @@ class Meter:
                     self.ledger.uncertain = self.uncertain = True
                 if not fault and code >= 400:
                     self.providers_failed += 1
+                self.ledger.settled.notify_all()
                 self.log(
                     "model",
                     fault or self.model,
@@ -460,5 +479,6 @@ def serve(meter):
                 meter.history.turns.clear()
                 if meter.pending:
                     meter.uncertain = meter.ledger.uncertain = True
+                meter.ledger.settled.notify_all()
             server.shutdown()
             worker.join()
