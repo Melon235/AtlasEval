@@ -29,11 +29,18 @@ class GatewayConfig(Record):
     max_output: int = Field(default=1024, gt=0)
     temperature: float | None = Field(None, ge=0, le=2)
     thinking: Literal["enabled", "disabled"] | None = None
+    reasoning_effort: Literal["low", "high", "max"] | None = None
     token_estimator: Literal["bytes", "deepseek-v4"] = "bytes"
     run_cost: float | None = Field(None, gt=0)
     context_window: int = Field(1048576, gt=0)
     bind: str = "127.0.0.1"
     docker_host: str = Field(default="host.docker.internal", pattern="^[a-zA-Z0-9.-]+$")
+
+    @model_validator(mode="after")
+    def validate_effort(self):
+        if self.reasoning_effort and self.thinking != "enabled":
+            raise ValueError("reasoning_effort requires thinking: enabled")
+        return self
 
 
 class Fault(Record):
@@ -99,6 +106,8 @@ class Agent(Record):
 
     @model_validator(mode="after")
     def contract(self):
+        if self.mode == "planned_dag" and self.kind != "atlas":
+            raise ValueError("planned_dag requires the live Atlas host")
         if bool(self.command) != (self.kind == "command"):
             raise ValueError("command backend requires argv")
         if bool(self.endpoint_env) != (self.kind == "http"):
@@ -136,7 +145,7 @@ class Agent(Record):
                 raise ValueError("invalid lab options")
         return self
 
-    mode: Literal["main_direct", "main_dynamic"] = "main_direct"
+    mode: Literal["main_direct", "main_dynamic", "planned_dag"] = "main_direct"
     version: str | None = Field(default=None, pattern=r"^[a-zA-Z0-9._-]+$")
 
     @property
@@ -287,6 +296,12 @@ class Telemetry(Record):
     sandbox_network_probe: str | None = None
     sandbox_host_separation: bool | None = None
     sandbox_destroyed: bool | None = None
+    plan_digest: str | None = None
+    planned_nodes: int | None = Field(None, ge=0)
+    plan_edges: int | None = Field(None, ge=0)
+    plan_waves: int | None = Field(None, ge=0)
+    sealed_changes: int | None = Field(None, ge=0)
+    staged_outputs: list[str] | None = None
 
 
 class Span(Record):
@@ -305,6 +320,10 @@ class Span(Record):
     cached: int | None = Field(None, ge=0)
     estimated_input: int | None = Field(None, ge=0)
     remaining_tokens: int | None = Field(None, ge=0)
+    reasoning_tokens: int | None = Field(None, ge=0)
+    reasoning_observed: bool | None = None
+    history_restored: int | None = Field(None, ge=0)
+    http_status: int | None = None
 
 
 class Receipt(Record):

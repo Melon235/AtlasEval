@@ -107,10 +107,16 @@ def options(payload):
 
 
 def main():
+    payload = json.load(sys.stdin)
+    if payload["mode"] == "planned_dag":
+        from atlas_dag import run_graph
+
+        print(json.dumps(asyncio.run(run_graph(payload, endpoint(), "--check" in sys.argv))))
+        return
     from atlasos.app.live_preflight import run_live_preflight
     from atlasos.app.main_driven import run_goal
 
-    opts = options(json.load(sys.stdin))
+    opts = options(payload)
     if "--check" in sys.argv:
         checks = run_live_preflight(opts)
         print(json.dumps({k: checks[k] for k in ("status", "blocking_failures")}))

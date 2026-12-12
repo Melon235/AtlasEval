@@ -18,6 +18,7 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from .domain import Agent, GatewayConfig, Span
 from .storage import fingerprint
+from .thinking import ToolHistory, adapt_plan_schema
 from .token_count import estimator
 
 
@@ -72,6 +73,7 @@ class Meter:
         self.providers_failed = 0
         self.url = None
         self.closed = False
+        self.history = ToolHistory()
 
     def log(self, kind, name, status, body, started=None, **extra):
         now = time.monotonic()
@@ -140,12 +142,18 @@ class Meter:
         if not isinstance(messages, list) or not messages:
             raise ValueError("messages required")
         body["model"] = self.model
+        if self.agent.mode == "planned_dag":
+            adapt_plan_schema(body)
         if cfg.temperature is not None:
             body["temperature"] = cfg.temperature
         if cfg.thinking is not None:
             body["thinking"] = {"type": cfg.thinking}
             if cfg.thinking == "disabled":
                 body.pop("reasoning_effort", None)
+            else:
+                body["reasoning_effort"] = cfg.reasoning_effort or "high"
+                for ignored in ("temperature", "top_p", "presence_penalty", "frequency_penalty"):
+                    body.pop(ignored, None)
         if body.get("stream"):
             body["stream_options"] = {"include_usage": True}
         body.pop("n", None)
@@ -198,6 +206,11 @@ class Meter:
 
     def chat(self, body):
         started = time.monotonic()
+        thinking = self.cfg.thinking == "enabled"
+        extra = {}
+        if thinking and isinstance(body.get("messages"), list):
+            with self.ledger.lock:
+                extra["history_restored"] = self.history.restore(body["messages"])
         permit = self.admit(body)
         if permit is None:
             # A fixed trial cap cannot recover through the client's rate-limit retries.
@@ -263,6 +276,15 @@ class Meter:
                     raise ValueError("bad usage")
                 value = sent, received, cached
                 with self.ledger.lock:
+                    if thinking:
+                        observed = self.history.observe(records)
+                        details = usage.get("completion_tokens_details") or {}
+                        tokens = details.get("reasoning_tokens")
+                        if type(tokens) is int and 0 <= tokens <= received:
+                            extra["reasoning_tokens"] = tokens
+                        extra["reasoning_observed"] = observed or bool(
+                            extra.get("reasoning_tokens")
+                        )
                     self.returned.update(
                         r["model"] for r in records if isinstance(r.get("model"), str)
                     )
@@ -279,7 +301,9 @@ class Meter:
                 self.pending -= reserve
                 self.held -= upper
                 self.ledger.held -= upper
-                fields = {"estimated_input": reserve - body["max_tokens"]}
+                fields = {"estimated_input": reserve - body["max_tokens"], **extra}
+                if not fault:
+                    fields["http_status"] = code
                 if value is not None:
                     sent, received, cached = value
                     fields.update(sent=sent, received=received, cached=cached)
@@ -433,6 +457,7 @@ def serve(meter):
         finally:
             with meter.ledger.lock:
                 meter.closed = True
+                meter.history.turns.clear()
                 if meter.pending:
                     meter.uncertain = meter.ledger.uncertain = True
             server.shutdown()

@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import shutil
 from pathlib import Path
 
@@ -70,9 +71,54 @@ def host_call(req: Request, root: Path, env: dict, *, check=False):
         "model": req.model,
         "tokens": req.agent.limits.tokens,
         "new_paths": list(req.new_paths),
+        "write_paths": list(req.write_paths),
+        "timeout": req.timeout,
         **req.agent.options,
     }
     return invoke(args, req.scratch, req.timeout, env, json.dumps(payload).encode())
+
+
+def graph_response(req: Request, root: Path, data: dict) -> Response:
+    if data.get("mode") != "planned_dag" or data.get("model") != req.model:
+        raise InfrastructureError("Atlas graph identity mismatch")
+    meta = data["graph"]
+    info = project({"model": req.model, "sandbox": data.get("sandbox")})
+    tools = data.get("tools")
+    info = Telemetry.model_validate(
+        {
+            **info.model_dump(),
+            **meta,
+            "tool_scope": "planned_dag",
+            "tools": tools,
+            "tool_calls": len(tools) if tools is not None else None,
+        }
+    )
+    if data.get("status") != "COMPLETED":
+        reason = str(data.get("failure", ""))
+        if not re.fullmatch("[A-Z0-9_]{1,80}", reason):
+            raise InfrastructureError("invalid Atlas graph failure code")
+        if "BUDGET" in reason:
+            status = Execution.BUDGET
+        elif reason == "DEADLINE":
+            status = Execution.TIMEOUT
+        elif any(
+            k in reason for k in ("SANDBOX", "PROVIDER", "SNAPSHOT", "TRANSPORT", "INTEGRITY")
+        ):
+            status = Execution.INFRA
+        else:
+            status = Execution.ERROR
+        return Response(None, status, info, "atlas graph: " + reason)
+    if not (
+        info.plan_digest
+        and info.planned_nodes
+        and info.sandbox_provider == "opensandbox"
+        and info.sandbox_network_probe == "PASS"
+        and info.sandbox_host_separation
+        and info.sandbox_destroyed
+        and (root / "export").is_dir()
+    ):
+        raise InfrastructureError("incomplete Atlas graph isolation or export evidence")
+    return Response(root / "export", telemetry=info)
 
 
 def run(req: Request) -> Response:
@@ -109,11 +155,17 @@ def run(req: Request) -> Response:
     if req.base_url and not scripted:
         code, raw = host_call(req, root, env)
     else:
+        if req.agent.mode == "planned_dag":
+            raise InfrastructureError("planned_dag requires the metered host")
         code, raw = invoke(argv, req.scratch, req.timeout, env)
     try:
         data = json.loads(raw)
     except ValueError as exc:
         raise InfrastructureError(f"Atlas CLI: no valid receipt (exit {code})") from exc
+    if req.agent.mode == "planned_dag":
+        if code or not isinstance(data, dict):
+            raise InfrastructureError("Atlas graph host failed")
+        return graph_response(req, root, data)
     paths = list(root.glob("app-*/goal-app-*/session.json"))
     if len(paths) != 1 or not isinstance(data, dict):
         raise InfrastructureError("Atlas CLI: missing or ambiguous run")

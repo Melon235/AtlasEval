@@ -158,7 +158,14 @@ def check_backends(config: Path, probe_docker: bool = False, probe_agents: bool 
                 workspace = scratch / "seed"
                 task = prepare(exp.tasks[0], workspace, exp.cases)
                 req = Request(
-                    agent, task.prompt, workspace, scratch, exp.timeout_seconds, exp.model
+                    agent,
+                    task.prompt,
+                    workspace,
+                    scratch,
+                    exp.timeout_seconds,
+                    exp.model,
+                    write_paths=tuple(task.allowed),
+                    new_paths=tuple(n for n in task.allowed if not (workspace / n).exists()),
                 )
                 try:
                     if agent.kind == "atlas":

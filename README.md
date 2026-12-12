@@ -2,7 +2,7 @@
 
 AtlasEval 是面向完整 Agent 的评测框架。提供任务、工作区和受控服务，记录 Agent 的模型调用、工具操作与委派，独立验证最终产物和可观测副作用。可以比较多个 Agent，也可以对同一个 Agent 的版本、并发度和重试策略做回归测试。
 
-**0.2.2** 支持 AtlasRuntime、Qwen Code、Kimi Code、外部命令、HTTP 服务和 Python 插件。Harbor 负责部分 Agent 的执行环境，AtlasEval 负责实验设计、证据、判分和统计。
+**0.3.0** 支持 AtlasRuntime、Qwen Code、Kimi Code、外部命令、HTTP 服务和 Python 插件。Harbor 负责部分 Agent 的执行环境，AtlasEval 负责实验设计、证据、判分和统计。
 
 [使用指南](docs/guide.md) · [设计草案](docs/design.md) · [框架调研与源码索引](docs/research.md) · [实验协议](docs/protocol.md) · [接入与扩展](docs/integration.md) · [第三方来源](THIRD_PARTY.md)
 
@@ -48,6 +48,7 @@ uv run atlaseval regrade runs/<实验目录> --trust-local
 | [calibration](configs/calibration.yaml) | 校准判题、统计与报告 | 只需 Python 环境 |
 | [atlas-smoke](configs/atlas-smoke.yaml) | 实际调用 Atlas CLI 的 Direct 和 Dynamic 两种模式，验证写入与交接 | 已安装 AtlasRuntime，含持久化依赖，使用确定性脚本 |
 | [harbor-smoke](configs/harbor-smoke.yaml) | Harbor 空操作与参考解共用 Docker 判题器 | Harbor 0.28.0、Docker，可拉取镜像 |
+| [thinking](configs/thinking.yaml) | DeepSeek Flash 高强度思考，Atlas Planned DAG、Qwen Code、Kimi Code 各做三题 | AtlasRuntime、本机 OpenSandbox、Docker、Harbor、真实模型 |
 | [pilot](configs/pilot.yaml) | Atlas Direct、Qwen Code、Kimi Code CLI 各做三题 | 真实模型、Atlas 的 OpenSandbox、Harbor、Docker |
 | [ablation](configs/ablation.yaml) | Atlas Direct / Dynamic 配对比较，含过期文档干扰 | 真实模型、Atlas 的 OpenSandbox、Docker |
 
@@ -60,7 +61,9 @@ uv run --extra tokenizer atlaseval check-backends configs/pilot.yaml --probe-doc
 
 `check-backends` 检查命令是否存在，并用占位密钥调用 Harbor 的 `--dry-run`。它不会验证账号、模型可用性或沙箱服务。增加 `--probe-agents` 可在容器中运行两款实际 CLI 连接模拟模型。真实执行还需要显式 `--live` 和环境变量，可能产生费用，详见[接入说明](docs/integration.md)。
 
-[三方试跑配置](configs/pilot.yaml) 计划对同一组 3 道开发题执行 9 次尝试，使用 `deepseek-flash`，单次实验总预算为 90 元。每个试次上限 600 秒、40 次请求和 10 万 Token。计费依赖配置价格及供应商回执，运行前请核对[预算规则](docs/guide.md#预算与故障)。模板中的实验互不共享余额。
+推荐使用[思考模式与 Planned DAG](configs/thinking.yaml)。三款 Agent 共执行 9 次，本配置合计上限为 10 元。参见[计划与计量](docs/integration.md#planned-dag)。
+
+早期[非思考模式对照](configs/pilot.yaml) 计划对同一组 3 道开发题执行 9 次尝试，使用 `deepseek-flash`，单次实验总预算为 90 元。每个试次上限 600 秒、40 次请求和 10 万 Token。计费依赖配置价格及供应商回执，运行前请核对[预算规则](docs/guide.md#预算与故障)。模板中的实验互不共享余额。
 
 ## 如何解读报告
 

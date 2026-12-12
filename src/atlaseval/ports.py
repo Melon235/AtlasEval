@@ -21,6 +21,7 @@ class Request:
     spans: list[Span] = field(default_factory=list)
     new_paths: tuple[str, ...] = ()
     key_env: str = "DEEPSEEK_API_KEY"
+    write_paths: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)

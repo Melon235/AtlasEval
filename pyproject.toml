@@ -1,6 +1,6 @@
 [project]
 name = "atlaseval"
-version = "0.2.2"
+version = "0.3.0"
 description = "Reproducible software agent evaluation and runtime diagnostics"
 requires-python = ">=3.12"
 readme = "README.md"

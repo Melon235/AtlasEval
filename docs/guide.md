@@ -73,7 +73,9 @@ uv run atlaseval run configs/portable.yaml --allow-command
 
 `provider: openai` 表示兼容 Chat Completions 的付费上游。需要 `--live`、环境变量中的密钥、价格和总上限。服务端强制使用实验模型，限制单请求输出，保留实际返回的模型标识。流式帧缓冲至用量结算后再返回，不宜用来衡量首字延迟。
 
-三方试跑与 Atlas 消融采用 `thinking: disabled`。DeepSeek [思考模式](https://api-docs.deepseek.com/zh-cn/guides/thinking_mode)要求工具对话完整回传推理字段。三款客户端对该字段的处理不同，试跑统一使用非思考模式。省略此配置时网关保留客户端设置。
+历史对照 `pilot` 与 `ablation` 使用 `thinking: disabled`。DeepSeek [思考模式](https://api-docs.deepseek.com/zh-cn/guides/thinking_mode)要求工具对话完整回传推理字段。[思考配置](../configs/thinking.yaml) 使用 `thinking: enabled` 和 `reasoning_effort: high`，移除客户端的温度、top_p 和惩罚参数。未配置 thinking 时保留客户端设置。
+
+网关在当前试次内按有序工具调用 ID 暂存上游回传字段，客户端缺失时原样补回。ID 不匹配或冲突时不猜测。试次结束清空内存缓存。trace 只保存计数与摘要，`reasoning_observed` 表示返回了思考字段或正的思考用量，`reasoning_tokens` 仅来自上游用量明细，已包含在输出中。缺失明细时保持空值。客户端和外部后端自己的日志仍须独立保护。
 
 - [试跑配置](../configs/pilot.yaml) 采用 [DeepSeek 中文价格页](https://api-docs.deepseek.com/zh-cn/quick_start/pricing) 在 2026-12-12 所列 `deepseek-flash` 高峰价。每百万 Token 的未命中输入、命中输入、输出分别按 2、0.04、8 元估算。未报告缓存拆分时全部按未命中估算。运行前请复核价格、上下文和服务商计费口径。
 - 预算在同一个运行进程内共享。发往提供商之前先为整个上下文窗口的输入和本次输出上限预留费用，完成后用实际回执结算。余额不足以预留时会提前拒绝请求。出现已转发但无法确认计费的请求时，停止继续放行并保留未结算金额。当前不会跨多个独立实验共用额度。

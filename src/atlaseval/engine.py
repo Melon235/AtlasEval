@@ -91,6 +91,7 @@ def attempt(
                 exp.model,
                 task.id,
                 new_paths=tuple(n for n in task.allowed if not (work / n).exists()),
+                write_paths=tuple(task.allowed),
                 key_env=exp.gateway.key_env if exp.gateway else "DEEPSEEK_API_KEY",
             )
             start = time.monotonic()

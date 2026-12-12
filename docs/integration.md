@@ -60,6 +60,14 @@ uv run --extra tokenizer atlaseval check-backends configs/pilot.yaml --probe-doc
 
 确认范围和预算后，`uv run --extra tokenizer atlaseval run configs/pilot.yaml --live` 会发起 **9 次真实尝试**。不要重复启动，重复执行会新建预算。外部 Agent 可能自动批准操作和访问网络，不能把生产数据交给这些环境。上游价格、网关控制及其限制见[使用指南](guide.md)。
 
+## Planned DAG
+
+执行 `uv run --extra tokenizer atlaseval check-backends configs/thinking.yaml --probe-docker --probe-agents` 做无付费预检。确认凭据、网络和预算后运行 `uv run --extra tokenizer atlaseval run configs/thinking.yaml --live`。配置固定 3 道题、3 个 Agent、每次 600 秒、10 万 Token、40 次请求、单请求最多输出 8192 Token。各次启动独立计费。
+
+适配器使用 [AtlasRuntime 826111c](https://github.com/Melon235/AtlasRuntime/tree/826111cedda50204191948931f4d5b14410a722e) 的 GraphCodingRun。每次对题面公开文件建立干净的 Git 快照。读取权限限定在快照内，写入范围来自题目。由于原生执行器只允许写入已跟踪文件，需要新建的输出仅在临时快照中放置零字节占位文件，记入 `staged_outputs`。导出时从原始输入重建，仅叠加经封存摘要验证的变更。空占位不会自动成为提交。
+
+使用原生 Planner、Validator、Compiler、Scheduler 和单写入节点策略。为兼容 DeepSeek JSON 模式，网关将原生 json_schema 放入系统消息，使用 json_object 响应，继续由 Atlas 校验。规划失败不会切换为 Direct。已冻结的图记录摘要、节点、调度边与波次。成功的图仍需通过独立行为与修改范围检查。切换思考模式、执行模式和输出额度的实验不能单独证明其中某项变化的因果效果。
+
 ## 新增任务或后端
 
 1. 在 `src/atlaseval/benchmarks/<ID>/` 添加 `task.yaml`、`workspace/`、`check.py`。可选 `noise/` 只能添加新文件，使用 `<ID>-noise` 选择。公开题面和输出限制要一致。
