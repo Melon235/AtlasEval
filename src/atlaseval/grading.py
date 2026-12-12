@@ -47,6 +47,8 @@ class CandidateError(Exception):
 
 
 def verify(work: Path, checker: Path, *, docker: bool) -> dict[str, bool]:
+    if not docker and tasks.is_private_checker(checker):
+        raise InfrastructureError("private checkers require isolated Docker verification")
     names = snapshot(work)
     data = json.dumps(
         {

@@ -147,6 +147,12 @@ def execute(
 ) -> Path:
     backends = BACKENDS.copy()
     authorize(exp, live, allow_command, backends)
+    if exp.verifier != "docker" and any(
+        tasks.is_private_checker(tasks.path(t) / "check.py")
+        for t in exp.tasks
+        if t not in exp.cases
+    ):
+        raise ValueError("private task bundles require Docker verification")
     index, count = shard
     if not 1 <= index <= count <= len(plan(exp)):
         raise ValueError("shard must be I/N with 1 <= I <= N <= plan size")

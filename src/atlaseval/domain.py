@@ -119,13 +119,15 @@ class Agent(Record):
                 repairs = self.options.get("planner_repairs", 0)
                 hint = self.options.get("read_only_hint", False)
                 if (
-                    set(self.options) - {"planner_repairs", "read_only_hint"}
+                    set(self.options) - {"planner_repairs", "read_only_hint", "writer_read_hint"}
                     or type(repairs) is not int
                     or repairs not in (0, 1)
                     or type(hint) is not bool
+                    or type(self.options.get("writer_read_hint", False)) is not bool
                 ):
                     raise ValueError(
-                        "planned_dag accepts planner_repairs 0 or 1 and read_only_hint bool"
+                        "planned_dag accepts planner_repairs 0 or 1 and boolean "
+                        "read_only_hint and writer_read_hint"
                     )
             else:
                 workers = self.options.get("workers", 2)
@@ -215,7 +217,7 @@ class PairedStudy(Record):
     def factor(base, candidate):
         defaults = {}
         if base.mode == "planned_dag":
-            defaults = {"planner_repairs": 0, "read_only_hint": False}
+            defaults = {"planner_repairs": 0, "read_only_hint": False, "writer_read_hint": False}
         elif base.mode == "main_dynamic":
             defaults = {"workers": 2}
         elif base.kind == "lab":
@@ -370,6 +372,9 @@ class Telemetry(Record):
     plan_digest: str | None = None
     planner_attempts: int | None = Field(None, ge=0, le=2)
     planner_hint_sent: bool | None = None
+    writer_read_hint_sent: bool | None = None
+    writer_read_hint_sha256: str | None = Field(None, pattern="^[a-f0-9]{64}$")
+    writer_target_count: int | None = Field(None, ge=0)
     first_plan_error: (
         Literal["SCHEMA_INVALID", "EMPTY_OUTPUT", "JSON_SYNTAX_ERROR", "DUPLICATE_JSON_KEY"] | None
     ) = None

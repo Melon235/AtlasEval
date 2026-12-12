@@ -122,6 +122,8 @@ def packet(root: Path):
                 first_plan_error_fields=safe_fields(t.first_plan_error_fields or []),
                 plan_schema_valid=t.plan_schema_valid,
                 writer_targets_without_read=t.writer_targets_without_read,
+                writer_target_count=t.writer_target_count,
+                writer_read_hint_sent=t.writer_read_hint_sent,
                 plan_frozen=bool(t.plan_digest) if t.planner_attempts is not None else None,
                 plan_execution_ok=t.plan_execution_ok,
                 plan_error_fields=safe_fields(t.plan_error_fields or []),
@@ -145,7 +147,7 @@ def packet(root: Path):
         )
     if not rows:
         raise ValueError("no evidence")
-    return {"version": 3, "manifest_sha256": fingerprint(manifest), "facts": rows, "refs": refs}
+    return {"version": 4, "manifest_sha256": fingerprint(manifest), "facts": rows, "refs": refs}
 
 
 def validate(review: Review, bundle):

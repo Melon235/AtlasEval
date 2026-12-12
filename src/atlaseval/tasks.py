@@ -1,16 +1,31 @@
+import os
 from pathlib import Path
 
 import yaml
 
 from . import atlasbench
-from .domain import Case, Task
+from .domain import Case, Task, relative
 from .storage import fingerprint, materialize, sha, snapshot
 
 ROOT = Path(__file__).parent / "benchmarks"
 
 
 def path(task_id: str) -> Path:
-    return ROOT / task_id.removesuffix("-noise")
+    name = task_id.removesuffix("-noise")
+    bundled = ROOT / name
+    extra = os.environ.get("ATLAS_EVAL_TASK_ROOT")
+    if not extra or bundled.exists() or task_id in atlasbench.CATALOG:
+        return bundled
+    base = Path(extra).resolve()
+    external = base / name
+    if not name or external.parent != base or external.is_symlink():
+        raise ValueError("invalid private task path")
+    return external
+
+
+def is_private_checker(checker: Path) -> bool:
+    extra = os.environ.get("ATLAS_EVAL_TASK_ROOT")
+    return bool(extra and checker.resolve().is_relative_to(Path(extra).resolve()))
 
 
 def prepare(task_id: str, workspace: Path, cases: dict[str, Case] | None = None) -> Task:
@@ -43,7 +58,15 @@ def prepare(task_id: str, workspace: Path, cases: dict[str, Case] | None = None)
             else fingerprint(case.model_dump()["assertions"]),
         )
     base = path(task_id)
+    if base.parent != ROOT:
+        # A private bundle is configured by the operator, never by a run manifest.
+        snapshot(base)
     spec = yaml.safe_load((base / "task.yaml").read_text())
+    if base.parent != ROOT:
+        for target in spec["allowed"]:
+            relative(target)
+        if task_id.endswith("-noise"):
+            raise ValueError("private overlays are unsupported")
     materialize(base / "workspace", workspace)
     if task_id.endswith("-noise"):
         overlay = base / "noise"

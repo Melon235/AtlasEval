@@ -14,6 +14,13 @@ READ_ONLY_HINT = (
     "declare nonempty paths. The final node must leave both lists empty."
 )
 
+WRITER_READ_HINT = (
+    'For each node with workspace_intent.mode="write_paths", list every write target '
+    "in both workspace_intent.paths and that node's workspace_intent.read_paths, "
+    "using only exact files the Host allows for both operations."
+)
+WRITER_HINT_SHA256 = hashlib.sha256(WRITER_READ_HINT.encode()).hexdigest()
+
 # Project only well-known schema locations. In particular, Pydantic may include an
 # untrusted, model-generated property name in the location of an extra field.
 _PLAN_FIELDS = frozenset(
@@ -143,6 +150,7 @@ async def run_graph(payload, address, check):
     protocol, host = address
     repairs = payload.get("planner_repairs", 0)
     hint = payload.get("read_only_hint", False)
+    writer_hint = payload.get("writer_read_hint", False)
     graph = GraphCodingRun(
         PlanRequest(
             run_id=run_id,
@@ -187,6 +195,14 @@ async def run_graph(payload, address, check):
                     update={"system_prompt": (options.system_prompt or "") + "\n" + READ_ONLY_HINT}
                 )
                 meta["planner_hint_sent"] = True
+            if writer_hint:
+                options = options.model_copy(
+                    update={
+                        "system_prompt": (options.system_prompt or "") + "\n" + WRITER_READ_HINT
+                    }
+                )
+                meta["writer_read_hint_sha256"] = WRITER_HINT_SHA256
+            meta["writer_read_hint_sent"] = writer_hint
             meta["planner_attempts"] += 1
 
             reply = await super().chat(messages, options, response_format=response_format)
@@ -195,6 +211,15 @@ async def run_graph(payload, address, check):
             # alone determines eligibility, retry policy, validation and execution.
             candidate, issue, _ = _parse_strict_candidate(text)
             meta["plan_schema_valid"] = candidate is not None
+            meta["writer_target_count"] = (
+                sum(
+                    len(set(n.workspace_intent.paths))
+                    for n in candidate.nodes
+                    if n.workspace_intent.mode == "write_paths"
+                )
+                if candidate is not None
+                else None
+            )
             # A count of literal pairs, never file names or a replacement for Host decisions.
             meta["writer_targets_without_read"] = (
                 sum(

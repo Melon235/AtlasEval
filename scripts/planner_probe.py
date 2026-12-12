@@ -12,7 +12,7 @@ from unittest.mock import patch
 
 from atlaseval import gateway
 from atlaseval.adapters import atlas
-from atlaseval.adapters.atlas_dag import READ_ONLY_HINT
+from atlaseval.adapters.atlas_dag import READ_ONLY_HINT, WRITER_HINT_SHA256, WRITER_READ_HINT
 from atlaseval.config import load
 from atlaseval.domain import Execution
 from atlaseval.ports import Request
@@ -68,7 +68,8 @@ def probe(config, agent, case):
     calls = []
 
     def mock(body):
-        calls.append(READ_ONLY_HINT in body["messages"][0]["content"])
+        system = body["messages"][0]["content"]
+        calls.append((system.count(READ_ONLY_HINT), system.count(WRITER_READ_HINT)))
         return reply(body["model"], case if len(calls) == 1 else "permission")
 
     ledger = gateway.Ledger(cfg)
@@ -96,9 +97,12 @@ def probe(config, agent, case):
         t = result.telemetry
         expected = 1 + int(issue is not None and agent.options.get("planner_repairs", 0))
         expect_hint = agent.options.get("read_only_hint", False)
+        writer = agent.options.get("writer_read_hint", False)
+        assert t.writer_read_hint_sent is writer
+        assert t.writer_read_hint_sha256 == (WRITER_HINT_SHA256 if writer else None)
         assert result.status == Execution.ERROR and not result.workspace and not t.plan_digest
         assert (
-            calls == [expect_hint] * expected
+            calls == [(int(expect_hint), int(writer))] * expected
             and expected == t.planner_attempts == meter.counts["model"]
         )
         assert t.planner_hint_sent == expect_hint and meter.tokens == 1400 * expected
@@ -110,7 +114,7 @@ def probe(config, agent, case):
             assert t.writer_targets_without_read is None
         elif case == "missing_read":
             assert result.note.endswith("GRAPH_PATH_DENIED") and t.plan_schema_valid is True
-            assert t.writer_targets_without_read == 1
+            assert t.writer_targets_without_read == t.writer_target_count == 1
         else:
             assert t.plan_schema_valid is True
             assert t.writer_targets_without_read == 0
@@ -124,7 +128,10 @@ if __name__ == "__main__":
     os.environ.pop("OPEN_SANDBOX_API_KEY", None)
     os.environ["OPEN_SANDBOX_ENDPOINT"] = "127.0.0.1:1"
     exp = load(Path(__file__).resolve().parents[1] / "configs/planner.yaml")
-    for a in exp.agents:
+    writer = exp.agents[3].model_copy(
+        update={"name": "writer", "options": {"read_only_hint": True, "writer_read_hint": True}}
+    )
+    for a in [*exp.agents, writer]:
         if a.mode == "planned_dag":
             for case in (*REPAIRABLE, "permission", "missing_read"):
                 probe(exp, a, case)

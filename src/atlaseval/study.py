@@ -5,7 +5,7 @@ from collections import Counter, defaultdict
 from pathlib import Path
 from statistics import median
 
-from .adapters.atlas_dag import safe_fields
+from .adapters.atlas_dag import WRITER_HINT_SHA256, safe_fields
 from .domain import Experiment, Grade, Slot, Task
 from .engine import plan
 from .evidence import category, verified_grade
@@ -48,6 +48,9 @@ def _row(root, slot, task, split, revision):
         cost=r.service.get("estimated_cost"),
         attempts=t.planner_attempts,
         hint_sent=t.planner_hint_sent,
+        writer_read_hint_sent=t.writer_read_hint_sent,
+        writer_read_hint_sha256=t.writer_read_hint_sha256,
+        writer_target_count=t.writer_target_count,
         first_error=t.first_plan_error,
         first_fields=safe_fields(t.first_plan_error_fields or []),
         last_fields=safe_fields(t.plan_error_fields or []),
@@ -77,8 +80,24 @@ def _arm(agent, rows):
     dag = None
     if agent.mode == "planned_dag":
         retries = [r for r in rows if r.get("attempts") == 2]
+        declared = [
+            r
+            for r in rows
+            if r.get("schema_valid") is True
+            and (r.get("writer_target_count") or 0) > 0
+            and r.get("writer_targets_without_read") is not None
+        ]
+        missing = sum(r["writer_targets_without_read"] > 0 for r in declared)
         dag = dict(
             observed=sum(r.get("attempts") is not None for r in rows),
+            writer_hints=sum(r.get("writer_read_hint_sent") is True for r in rows),
+            writer_observed=len(declared),
+            writer_missing_read=missing,
+            writer_missing_read_rate=missing / len(declared) if declared else None,
+            no_write_targets=sum(r.get("writer_target_count") == 0 for r in rows),
+            writer_targets_unknown=sum(
+                r.get("schema_valid") is True and r.get("writer_target_count") is None for r in rows
+            ),
             hints=sum(r.get("hint_sent") is True for r in rows),
             first_errors=dict(Counter(r["first_error"] for r in rows if r.get("first_error"))),
             schema_valid=sum(r.get("schema_valid") is True for r in rows),
@@ -140,10 +159,31 @@ def _pairs(rows, baseline, candidate):
 def _exposure(base, agent, factor, groups):
     # Count invocations on the arm that enables the feature, including ablations
     # that turn a baseline feature off. Other adapters have no common signal.
-    if agent.mode != "planned_dag" or factor not in {"planner_repairs", "read_only_hint"}:
+    if agent.mode != "planned_dag" or factor not in {
+        "planner_repairs",
+        "read_only_hint",
+        "writer_read_hint",
+    }:
         return None
     enabled = agent if agent.options.get(factor) else base
     rows = [r for r in groups["all"] if r["agent"] == enabled.name]
+    if factor == "writer_read_hint":
+        both = [r for r in groups["all"] if r["agent"] in (base.name, agent.name)]
+        mismatches = [
+            r["id"]
+            for r in both
+            if (r.get("attempts") or 0) < 1
+            or r.get("writer_read_hint_sent") is not (r["agent"] == enabled.name)
+            or r.get("writer_read_hint_sha256")
+            != (WRITER_HINT_SHA256 if r["agent"] == enabled.name else None)
+        ]
+        return dict(
+            arm=enabled.name,
+            planned=len(rows),
+            observed=sum(r.get("writer_read_hint_sent") is not None for r in rows),
+            triggered=[r["id"] for r in rows if r["id"] not in mismatches],
+            mismatches=mismatches,
+        )
     key, expected = ("attempts", 2) if factor == "planner_repairs" else ("hint_sent", True)
     return {
         "arm": enabled.name,
@@ -164,7 +204,7 @@ def _decision(base, agent, factor, groups, revision):
         state = "incomplete"
     elif any(r["forbidden"] for r in cand):
         state = "write_violation"
-    elif exposure and exposure["observed"] < exposure["planned"]:
+    elif exposure and (exposure["observed"] < exposure["planned"] or exposure.get("mismatches")):
         state = "incomplete"
     elif exposure and not exposure["triggered"]:
         state = "not_exercised"
