@@ -11,6 +11,7 @@ gateway:
   max_output: 4096
   context_window: 1048576
   temperature: 0
+  thinking: disabled
   bind: 0.0.0.0
   docker_host: auto
 agents:

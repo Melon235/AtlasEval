@@ -36,6 +36,14 @@ def data(**extra):
     )
 
 
+def test_explicit_thinking_control_and_default_passthrough():
+    body = data(thinking={"type": "enabled"}, reasoning_effort="high")
+    meter().chat(body)
+    assert body["thinking"] == {"type": "enabled"} and body["reasoning_effort"] == "high"
+    meter(ledger(thinking="disabled")).chat(body)
+    assert body["thinking"] == {"type": "disabled"} and "reasoning_effort" not in body
+
+
 def test_sse_and_limits():
     trial = meter(requests=2)
     body = data(stream=True, max_completion_tokens=50)

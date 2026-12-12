@@ -17,6 +17,16 @@ def project(session: dict) -> Telemetry:
     calls = main.get("tool_calls")
     requests = session.get("model_requests") or {}
     totals = (session.get("delegation") or {}).get("totals") or {}
+    sandbox = session.get("sandbox") or {}
+    probes = sandbox.get("host_separation") or {}
+    expected = {
+        "host_only_visible": False,
+        "sandbox_only_visible_on_host": False,
+        "sandbox_only_read_back": True,
+    }
+    separated = None
+    if all(isinstance(probes.get(k), bool) for k in expected):
+        separated = all(probes[k] == v for k, v in expected.items())
     returned = sorted(
         {r["returned_model"] for r in requests.get("records", []) if r.get("returned_model")}
     )
@@ -35,6 +45,10 @@ def project(session: dict) -> Telemetry:
         rounds=metrics.get("delegation_rounds"),
         peak_workers=metrics.get("max_observed_child_concurrency"),
         handoff_reads=(session.get("handoff_reads") or {}).get("read_calls"),
+        sandbox_provider=sandbox.get("provider"),
+        sandbox_network_probe=sandbox.get("network_probe"),
+        sandbox_host_separation=separated,
+        sandbox_destroyed=sandbox.get("destroyed"),
     )
 
 

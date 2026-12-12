@@ -28,6 +28,7 @@ class GatewayConfig(Record):
     cached_per_million: float | None = Field(None, ge=0)
     max_output: int = Field(default=1024, gt=0)
     temperature: float | None = Field(None, ge=0, le=2)
+    thinking: Literal["enabled", "disabled"] | None = None
     run_cost: float | None = Field(None, gt=0)
     context_window: int = Field(1048576, gt=0)
     bind: str = "127.0.0.1"
@@ -281,6 +282,10 @@ class Telemetry(Record):
     main_peak_tokens: int | None = Field(None, ge=0)
     child_input_tokens: int | None = Field(None, ge=0)
     tools: list[str] | None = None
+    sandbox_provider: str | None = None
+    sandbox_network_probe: str | None = None
+    sandbox_host_separation: bool | None = None
+    sandbox_destroyed: bool | None = None
 
 
 class Span(Record):

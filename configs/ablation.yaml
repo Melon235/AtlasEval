@@ -11,6 +11,7 @@ gateway:
   max_output: 4096
   context_window: 1048576
   temperature: 0
+  thinking: disabled
 agents:
   - {name: atlas, kind: atlas, limits: {tokens: 100000, requests: 40}}
 matrix:

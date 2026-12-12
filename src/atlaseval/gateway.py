@@ -140,6 +140,10 @@ class Meter:
         body["model"] = self.model
         if cfg.temperature is not None:
             body["temperature"] = cfg.temperature
+        if cfg.thinking is not None:
+            body["thinking"] = {"type": cfg.thinking}
+            if cfg.thinking == "disabled":
+                body.pop("reasoning_effort", None)
         if body.get("stream"):
             body["stream_options"] = {"include_usage": True}
         body.pop("n", None)

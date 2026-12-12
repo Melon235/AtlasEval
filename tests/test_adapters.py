@@ -61,6 +61,25 @@ def test_harbor_partial_usage_is_unknown(tmp_path):
     assert m.tokens is None and m.tool_calls is None and m.cost_usd is None
 
 
+def test_atlas_sandbox_probe_projection():
+    probes = {"host_only_visible": False, "sandbox_only_visible_on_host": False}
+    data = {
+        "sandbox": {
+            "provider": "opensandbox",
+            "network_probe": "PASS",
+            "host_separation": probes,
+            "destroyed": True,
+        }
+    }
+    assert atlas.project(data).sandbox_host_separation is None
+    probes["sandbox_only_read_back"] = True
+    info = atlas.project(data)
+    assert info.sandbox_host_separation and info.sandbox_destroyed
+    assert info.sandbox_network_probe == "PASS" and info.sandbox_provider == "opensandbox"
+    probes["host_only_visible"] = True
+    assert atlas.project(data).sandbox_host_separation is False
+
+
 def test_live_atlas_reads_sandbox_export_not_host_seed(tmp_path, monkeypatch):
     req = request(tmp_path, "atlas")
 

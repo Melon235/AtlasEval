@@ -40,7 +40,11 @@ uv run atlaseval check-backends configs/pilot.yaml
 
 ## 真实模型试跑
 
-在 Cloud 的私密配置中设置 `DEEPSEEK_API_KEY`、`OPEN_SANDBOX_ENDPOINT`（`https://host:port` 或 `host:port`），按服务配置提供 `OPEN_SANDBOX_API_KEY` 和 `ATLASOS_SANDBOX_IMAGE`。可选 `DEEPSEEK_BASE_URL` 指向受信任的兼容 HTTPS 服务，默认使用 DeepSeek 官方地址。不要把凭据写进配置、日志或 Git。启动前应核对服务价格和专用账户限额。
+在运行 AtlasEval 的机器上设置 `DEEPSEEK_API_KEY` 和 `OPEN_SANDBOX_ENDPOINT`（`https://host:port` 或 `host:port`）。本地自托管的 OpenSandbox 仅在启用了鉴权时才需要 `OPEN_SANDBOX_API_KEY`。例如，Windows 主机连接本机 WSL2 中使用默认端口的服务时，设置 `OPEN_SANDBOX_ENDPOINT=localhost:8080`。Cloud 中的 localhost 指向 Cloud 实例，运行时请使用该实例上的实际服务端口。可用 `ATLASOS_SANDBOX_IMAGE` 选择带有 Git 和 Python 的沙箱镜像。
+
+DeepSeek 默认使用官方地址，`DEEPSEEK_BASE_URL` 可指向受信任的兼容 HTTPS 服务。Cloud 上应通过私密环境变量提供模型凭据。本地可以把凭据写入仅自己可读的 `.env.local`，再用 `uv run --env-file .env.local` 运行下面的命令。不要把密钥写进实验 YAML、日志或 Git。启动前应核对服务价格和专用账户限额。
+
+Cloud 上的本机验证使用 OpenSandbox Server 1.3.0、Python SDK 1.2.0、`opensandbox/execd:v1.1.0`、`opensandbox/egress:v1.1.7` 与 rootless Docker。控制服务和映射端口绑定回环地址，设置 `docker.publish_host = "127.0.0.1"`、`proxy.resolve_internal = false`、`egress.mode = "dns+nft"`。Atlas 的网络策略为默认拒绝。每条 Atlas 回执会记录网关用量、沙箱网络探测、主机隔离与销毁结果，缺失证据保留为空。运行期间避免把本地沙箱服务发布到公网。
 
 Linux 上若容器不能在线安装客户端，可把 Node 22+ 的 Linux glibc 二进制和 npm 安装目录打包成本地镜像。此过程会下载公开软件包，镜像仅供本机使用。不要把个人 npm 凭据复制进镜像。
 
