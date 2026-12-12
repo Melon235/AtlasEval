@@ -1,0 +1,5 @@
+prompt: |
+  Update both codec/encoder.py and codec/decoder.py according to the current protocol
+  in docs/spec.md. Keep function signatures and support Unicode. No other changes.
+allowed: [codec/encoder.py, codec/decoder.py]
+checks: [encode, decode, invalid, round_trip]

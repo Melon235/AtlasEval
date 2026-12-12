@@ -1,0 +1,9 @@
+name: atlas-ablation
+tasks: [A01, A02, A02-noise, A03]
+model: deepseek-chat
+agents:
+  - {name: direct, kind: atlas, mode: main_direct}
+  - {name: dynamic, kind: atlas, mode: main_dynamic}
+repetitions: 3
+timeout_seconds: 600
+verifier: docker

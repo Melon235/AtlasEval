@@ -1,0 +1,3 @@
+* text=auto eol=lf
+# Preserve the exact upstream blob, including two original whitespace-only differences.
+src/atlaseval/benchmarks/A01/workspace/boltons/dictutils.py -text -whitespace linguist-vendored

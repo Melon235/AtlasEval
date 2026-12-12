@@ -1,0 +1,7 @@
+{"job":"store","status":"failed"}
+{"job":"export","status":"running"}
+{"job":"index","status":"failed"}
+{"job":"store","status":"ok"}
+{"job":"audit","status":"failed"}
+{"job":"export","status":"ok"}
+{"job":"sync","status":"running"}

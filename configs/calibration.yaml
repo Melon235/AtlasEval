@@ -1,0 +1,9 @@
+name: calibration
+tasks: [A01, A02, A02-noise, A03]
+agents:
+  - {name: reference, kind: reference}
+  - {name: partial, kind: partial}
+  - {name: noop, kind: noop}
+repetitions: 3
+seed: 235
+verifier: trusted

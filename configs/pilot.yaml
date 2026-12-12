@@ -1,0 +1,10 @@
+name: pilot
+tasks: [A01, A02, A03]
+model: deepseek-chat
+agents:
+  - {name: atlas, kind: atlas, mode: main_direct}
+  - {name: qwen, kind: qwen}
+  - {name: kimi, kind: kimi}
+repetitions: 1
+timeout_seconds: 600
+verifier: docker

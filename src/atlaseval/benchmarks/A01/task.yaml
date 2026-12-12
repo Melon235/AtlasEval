@@ -1,0 +1,6 @@
+prompt: |
+  Fix ManyToMany.add in boltons/dictutils.py. Reject unhashable values with TypeError
+  without leaving new keys or changing the relationship, including through the inverse
+  view. Preserve normal additions and duplicate handling. Change only boltons/dictutils.py.
+allowed: [boltons/dictutils.py]
+checks: [forward, inverse, existing, regression]

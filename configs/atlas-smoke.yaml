@@ -1,0 +1,7 @@
+name: atlas-smoke
+tasks: [S01]
+agents:
+  - {name: direct, kind: atlas-offline, mode: main_direct}
+  - {name: dynamic, kind: atlas-offline, mode: main_dynamic}
+timeout_seconds: 30
+verifier: trusted

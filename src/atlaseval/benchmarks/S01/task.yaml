@@ -1,0 +1,5 @@
+prompt: |
+  Execute the deterministic Atlas write contract under solution/. Use the prescribed
+  direct answer or the two-worker handoff and integration files. This is a smoke test.
+allowed: [solution/answer.txt, solution/alpha.txt, solution/beta.txt, solution/integration.txt]
+checks: [delivered]

@@ -1,0 +1,7 @@
+prompt: |
+  Read events.jsonl. Keep the last event for each job and count jobs by final status.
+  Write only output/report.json as a JSON object with exactly two fields: counts
+  (object of integer counts for observed statuses), and failed (sorted array of
+  job names whose final status is failed). Do not change the source data.
+allowed: [output/report.json]
+checks: [schema, counts, failed]
