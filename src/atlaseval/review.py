@@ -23,7 +23,14 @@ class Proposal(Record):
     change: Text
     experiment: Text
     risk: Text
-    metric: Literal["pass_at_1", "tokens_per_success", "plan_acceptance", "unknown_rate", "latency"]
+    metric: Literal[
+        "pass_at_1",
+        "tokens_per_success",
+        "plan_acceptance",
+        "unknown_rate",
+        "latency",
+        "diagnostic_coverage",
+    ]
     confidence: Literal["low", "medium"]
 
 
@@ -44,6 +51,9 @@ Counts do not reveal motives. Do not assume the cause of a failed check, unseen 
 or missing telemetry. For unknown verdicts recommend instrumentation only. Abstain by
 returning an empty array when evidence is insufficient. Do not change scores, propose
 loosening limits or graders, issue commands, quote private data, or propose deployment.
+Use diagnostic_coverage for missing diagnostic fields. Unknown rate means unknown verdicts.
+Only propose logging a field if absent from the evidence. Per-request summaries contain
+input, output, cached input, reasoning (already in output) and estimated input counts.
 Each experiment needs a baseline, a single intervention and a specific success criterion
 on held-out tasks. Return no markdown. Every proposal must follow this JSON schema:
 """ + json.dumps(Proposal.model_json_schema(), separators=(",", ":"))
@@ -80,6 +90,8 @@ def _category(g):
 
 
 def packet(root: Path):
+    from .adapters.atlas_dag import safe_fields
+
     manifest = read_json(root / "manifest.json")
     exp = Experiment.model_validate(manifest["experiment"])
     agents = {a.name: (f"S{i}", a) for i, a in enumerate(exp.agents, 1)}
@@ -142,6 +154,18 @@ def packet(root: Path):
                 else None,
                 tool_calls=t.tool_calls,
                 planned_nodes=t.planned_nodes,
+                plan_error_fields=safe_fields(t.plan_error_fields or []),
+                model_calls=[
+                    dict(
+                        input=e.sent,
+                        output=e.received,
+                        cached_input=e.cached,
+                        reasoning=e.reasoning_tokens,
+                        estimated_input=e.estimated_input,
+                    )
+                    for e in models[:40]
+                ],
+                model_calls_omitted=max(0, len(models) - 40),
                 workers_completed=t.workers_completed,
                 sealed_changes=t.sealed_changes,
                 denials=len(denied),
@@ -151,7 +175,7 @@ def packet(root: Path):
         )
     if not rows:
         raise ValueError("no evidence")
-    return {"version": 1, "manifest_sha256": fingerprint(manifest), "facts": rows, "refs": refs}
+    return {"version": 2, "manifest_sha256": fingerprint(manifest), "facts": rows, "refs": refs}
 
 
 def validate(review: Review, bundle):

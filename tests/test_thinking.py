@@ -132,3 +132,12 @@ def test_graph_failure_does_not_claim_success(tmp_path):
     assert graph_response(req, tmp_path, data).status == Execution.ERROR
     with pytest.raises(InfrastructureError):
         graph_response(req, tmp_path, {**data, "status": "COMPLETED"})
+
+
+def test_graph_diagnostics_never_echo_model_defined_properties():
+    from atlaseval.adapters.atlas_dag import safe_fields
+
+    unknown = ("nodes", 3, "sensitive_generated_property")
+    fields = safe_fields([unknown, "nodes[0].workspace_intent.paths", unknown])
+    assert fields == ["nodes.[].?", "nodes.[].workspace_intent.paths"]
+    assert "sensitive" not in str(fields)

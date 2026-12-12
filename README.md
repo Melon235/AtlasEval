@@ -2,9 +2,9 @@
 
 AtlasEval 是面向完整 Agent 的评测框架。提供任务、工作区和受控服务，记录 Agent 的模型调用、工具操作与委派，独立验证最终产物和可观测副作用。可以比较多个 Agent，也可以对同一个 Agent 的版本、并发度和重试策略做回归测试。
 
-**0.3.0** 支持 AtlasRuntime、Qwen Code、Kimi Code、外部命令、HTTP 服务和 Python 插件。Harbor 负责部分 Agent 的执行环境，AtlasEval 负责实验设计、证据、判分和统计。
+**0.3.1** 支持 AtlasRuntime、Qwen Code、Kimi Code、外部命令、HTTP 服务和 Python 插件。Harbor 负责部分 Agent 的执行环境，AtlasEval 负责实验设计、证据、判分和统计。
 
-[使用指南](docs/guide.md) · [设计草案](docs/design.md) · [框架调研与源码索引](docs/research.md) · [实验协议](docs/protocol.md) · [接入与扩展](docs/integration.md) · [第三方来源](THIRD_PARTY.md)
+[使用指南](docs/guide.md) · [LLM 评审与 Agent RSI](docs/rsi.md) · [设计草案](docs/design.md) · [框架调研与源码索引](docs/research.md) · [实验协议](docs/protocol.md) · [接入与扩展](docs/integration.md) · [第三方来源](THIRD_PARTY.md)
 
 ## 先运行一个无需密钥的实验
 
@@ -64,6 +64,10 @@ uv run --extra tokenizer atlaseval check-backends configs/pilot.yaml --probe-doc
 推荐使用[思考模式与 Planned DAG](configs/thinking.yaml)。三款 Agent 共执行 9 次，本配置合计上限为 10 元。参见[计划与计量](docs/integration.md#planned-dag)。
 
 早期[非思考模式对照](configs/pilot.yaml) 计划对同一组 3 道开发题执行 9 次尝试，使用 `deepseek-flash`，单次实验总预算为 90 元。每个试次上限 600 秒、40 次请求和 10 万 Token。计费依赖配置价格及供应商回执，运行前请核对[预算规则](docs/guide.md#预算与故障)。模板中的实验互不共享余额。
+
+## 独立判题后的 LLM 评审
+
+`uv run atlaseval review runs/<实验目录>` 离线导出去标识的评审输入。可导入自有模型的判断，或显式指定 `--config configs/reviewer.yaml --live` 付费请求一次评审。评审只能给出带证据编号的候选建议，独立判分保持不变。适合把 `candidates.jsonl` 接入后续的 Agent 优化实验。见[接入指南](docs/rsi.md)。
 
 ## 如何解读报告
 

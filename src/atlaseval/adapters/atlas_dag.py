@@ -8,6 +8,37 @@ import shutil
 import subprocess
 from pathlib import Path
 
+# Project only well-known schema locations. In particular, Pydantic may include an
+# untrusted, model-generated property name in the location of an extra field.
+_PLAN_FIELDS = frozenset(
+    "schema_version nodes node_id title objective profile_alias requested_capabilities "
+    "workspace_intent mode paths read_paths output_ports output_protocol expected_deliverable "
+    "evidence_handles port_name value_type description execution_edges source_node target_node "
+    "context_bindings consumer_node input_slot source_kind expected_type evidence_id "
+    "producer_node output_port required final_node".split()
+)
+
+
+def safe_fields(paths):
+    fields = []
+    for path in paths:
+        parts = re.findall(r"\w+", path) if isinstance(path, str) else path
+        names = []
+        for part in parts[:12]:
+            key = str(part)
+            if key in _PLAN_FIELDS:
+                names.append(key)
+            elif re.fullmatch("[0-9]{1,3}", key):
+                names.append("[]")
+            else:
+                names.append("?")
+        field = ".".join(names) or "$"
+        if field not in fields:
+            fields.append(field)
+        if len(fields) == 8:
+            break
+    return fields
+
 
 def pinned_seed(workspace, repo, outputs):
     """Build a fresh local Git history containing only the public task and empty new targets."""
@@ -66,6 +97,7 @@ def export_seal(workspace, target, seal, writes):
 
 
 async def run_graph(payload, address, check):
+    from anycode.types import TextBlock
     from atlasos.app.goal_sandbox import GoalSandboxOptions
     from atlasos.app.service import DEFAULT_BUDGET_TOKENS, DEFAULT_SANDBOX_IMAGE
     from atlasos.config import AtlasConfig, ProviderConfig, SandboxConfig
@@ -80,6 +112,7 @@ async def run_graph(payload, address, check):
         RepositoryExplorer,
         RepoSnapshot,
     )
+    from pydantic import ValidationError
 
     root = Path(payload["root"])
     root.mkdir(parents=True)
@@ -130,7 +163,27 @@ async def run_graph(payload, address, check):
             env=os.environ, model=model, max_retries=0, require_reported_usage=True
         )
 
-    planner = adapter("planner")
+    class DiagnosticPlanner(DeepSeekAdapter):
+        schema_fields = None
+
+        async def chat(self, messages, options, *, response_format=None):
+            from atlasos.planning import RawPlanCandidate
+
+            reply = await super().chat(messages, options, response_format=response_format)
+            text = "\n".join(b.text for b in reply.content if isinstance(b, TextBlock) and b.text)
+            # Do not repair, alter or approve a plan. The native validator still owns admission.
+            self.schema_fields = None
+            try:
+                RawPlanCandidate.model_validate_json(text, strict=True)
+            except ValidationError as exc:
+                self.schema_fields = safe_fields(
+                    e["loc"] for e in exc.errors(include_input=False, include_context=False)
+                )
+            return reply
+
+    planner = DiagnosticPlanner.from_env(
+        env=os.environ, model=model, max_retries=0, require_reported_usage=True
+    )
     if check:
         return {"status": "READY", "blocking_failures": []}
     meta = {"staged_outputs": list(outputs)}
@@ -152,6 +205,11 @@ async def run_graph(payload, address, check):
     except TimeoutError:
         return {**result, "failure": "DEADLINE"}
     except PlanError as error:
+        report = getattr(error, "report", None)
+        if report is not None:
+            meta["plan_error_fields"] = safe_fields(d.field_path for d in report.diagnostics)
+        elif error.reason_code == "SCHEMA_INVALID":
+            meta["plan_error_fields"] = planner.schema_fields
         return {**result, "failure": str(error.reason_code)}
     evidence = outcome.sandbox
     execution = outcome.execution

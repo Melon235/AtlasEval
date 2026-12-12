@@ -132,3 +132,32 @@ def test_review_single_call_billing_and_redaction(tmp_path, monkeypatch):
     assert bill["estimated_cost"] == pytest.approx(0.0012) and bill["tokens"] == 450
     assert all("never save this" not in p.read_text() for p in dest.glob("*"))
     assert read_json(dest / "review.json")["evidence_sha256"] == fingerprint(packet(root))
+
+
+def test_packet_exports_only_numeric_request_details(tmp_path):
+    root = sample(tmp_path)
+    trial = root / "trials/t00001"
+    grade = read_json(trial / "grade.json")
+    receipt = grade["receipt"]
+    receipt["trace"] = [
+        dict(
+            kind="model",
+            name="never_echo",
+            source="gateway",
+            status="ok",
+            sent=90,
+            received=8,
+            reasoning_tokens=3,
+            cached=5,
+            estimated_input=94,
+        )
+    ]
+    receipt["telemetry"]["plan_error_fields"] = ["nodes[1].private_key.paths"]
+    write_json(trial / "grade.json", grade)
+    write_json(trial / "receipt.json", receipt)
+    row = packet(root)["facts"][0]
+    assert row["model_calls"] == [
+        dict(input=90, output=8, reasoning=3, cached_input=5, estimated_input=94)
+    ]
+    assert "never_echo" not in str(row) and "private_key" not in str(row)
+    assert row["reasoning_tokens"] == 3

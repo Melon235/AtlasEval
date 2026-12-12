@@ -297,6 +297,7 @@ class Telemetry(Record):
     sandbox_host_separation: bool | None = None
     sandbox_destroyed: bool | None = None
     plan_digest: str | None = None
+    plan_error_fields: list[str] | None = None
     planned_nodes: int | None = Field(None, ge=0)
     plan_edges: int | None = Field(None, ge=0)
     plan_waves: int | None = Field(None, ge=0)
