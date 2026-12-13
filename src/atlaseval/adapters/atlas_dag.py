@@ -33,7 +33,7 @@ _PLAN_FIELDS = frozenset(
     "workspace_intent mode paths read_paths output_ports output_protocol expected_deliverable "
     "evidence_handles port_name value_type description execution_edges source_node target_node "
     "context_bindings consumer_node input_slot source_kind expected_type evidence_id "
-    "producer_node output_port required final_node".split()
+    "producer_node output_port required contract required_fields max_bytes final_node".split()
 )
 
 

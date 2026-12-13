@@ -226,3 +226,22 @@ def test_export_probe_sends_only_paths_and_detects_missing_targets(monkeypatch):
     dag = sample.model_copy(update={"agents": sample.agents[2:]})
     with pytest.raises(ValueError, match="main_direct"):
         atlas.probe_exports(dag)
+
+
+def test_context_detail_requires_the_failed_producer_and_unresolved_host_event():
+    def context(node, code, **kwargs):
+        return obs(node, "context_delivery", code, kind="context", status="invalid", **kwargs)
+
+    g = grade(
+        obs(1, "reader", "CONTEXT_INVALID", kind="worker", recovered=None),
+        obs(2, "writer", "BLOCKED_DEPENDENCY", kind="worker", status="unknown", recovered=None),
+        context(1, "CONTEXT_OUTPUT_TRUNCATED"),
+        context(2, "CONTEXT_INVALID_JSON"),
+        context(1, "CONTEXT_MISSING_FIELD", recovered=True),
+        context(1, "CONTEXT_MAX_BYTES_EXCEEDED", source="self-reported"),
+        code="CONTEXT_INVALID",
+    )
+    row = diagnosis.inspect_grade(g, ATLAS)
+    assert row["stage"] == "context" and row["code"] == "CONTEXT_INVALID"
+    assert row["details"] == ["CONTEXT_OUTPUT_TRUNCATED"]
+    assert diagnosis.inspect_grade(g, OTHER)["details"] == []

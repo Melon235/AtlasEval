@@ -178,7 +178,7 @@ def graph_spans(events):
         known = {
             "worker": {"reader", "writer", "final"},
             "tool": {"file_read", "file_write", "file_edit"},
-            "context": {"json_handoff"},
+            "context": {"json_handoff", "context_delivery"},
         }[item["kind"]]
         yield Span(
             kind=item["kind"],

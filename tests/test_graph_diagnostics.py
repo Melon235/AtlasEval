@@ -135,3 +135,41 @@ def test_rejections_use_fixed_allowlist_only():
 
     assert diag.rejection(Rejected("write requires coding scope")) == "WRITER_SCOPE"
     assert diag.rejection(Rejected(SECRET)) is None
+
+
+@pytest.mark.parametrize("issue", sorted(diag._DELIVERY_ISSUES))
+@pytest.mark.parametrize("state", [None, "corrected", "not_needed"])
+def test_delivery_failure_overrides_format_only_evidence(issue, state):
+    plan, run = fixtures()
+    code = (
+        "MISSING_REQUIRED_CONTEXT"
+        if issue in {"missing_port", "missing_output"}
+        else "CONTEXT_INVALID"
+    )
+    run.nodes[SECRET] = NS(status="failed", reason_code=code, delivery_issue=issue)
+    check = None if state is None else dict(status=state, attempted=state == "corrected")
+    row = dict(json_handoff=check, delivery_issue=issue, output=SECRET)
+    evidence = {"actions": [], "execution": {SECRET: row}}
+    events, observation = diag.capture(None, plan, run, evidence, {})
+    assert observation == "complete" and SECRET not in json.dumps(events)
+    producer, blocked, context = list(graph_spans(events))
+    assert producer.diagnostic_code == code and blocked.diagnostic_code == "BLOCKED_DEPENDENCY"
+    assert context.parent == producer.span_id
+    assert context.name == ("json_handoff" if state else "context_delivery")
+    assert context.status == "invalid" and context.recovered is False
+    assert context.diagnostic_code == "CONTEXT_" + issue.upper()
+
+
+@pytest.mark.parametrize(
+    "issue,record",
+    [(SECRET, SECRET), ([], []), ("missing_port", None), ("missing_field", "invalid_json")],
+)
+def test_unconfirmed_context_detail_stays_unknown(issue, record):
+    plan, run = fixtures()
+    run.nodes[SECRET] = NS(status="failed", reason_code="CONTEXT_INVALID", delivery_issue=record)
+    row = dict(delivery_issue=issue, json_handoff=dict(status="not_needed", attempted=False))
+    events, observation = diag.capture(
+        None, plan, run, {"actions": [], "execution": {SECRET: row}}, {}
+    )
+    assert observation == "partial" and events[-1]["code"] == "UNKNOWN"
+    assert SECRET not in json.dumps(events)

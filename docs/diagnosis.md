@@ -30,6 +30,8 @@ uv run atlaseval diagnose "$RUN" --regrade "$REV" --out ./diagnostics
 
 节点序号按计划波次生成，同一波内沿用冻结计划的顺序。它只在本次试验内有效。工具事件保存到回执和 `trace.jsonl`，通过父事件关联到节点。下游节点的 `BLOCKED_DEPENDENCY` 表示依赖未满足。
 
+- 新版运行时在发布节点输出前检查交付。生产者仍用 `CONTEXT_INVALID` 或 `MISSING_REQUIRED_CONTEXT`。当节点执行记录和宿主回执给出的原因一致时，`events` 会附上受控的具体原因，例如 `CONTEXT_OUTPUT_TRUNCATED`、`CONTEXT_INVALID_JSON`、`CONTEXT_MISSING_FIELD`、`CONTEXT_MISSING_PORT`、`CONTEXT_MAX_BYTES_EXCEEDED`。只有与本次失败节点对应且尚未恢复的交付问题才进入 `details`。缺少证据时不会根据 Token 用量推断截断。
+- `json_handoff` 的纠正次数只统计格式纠正。若去掉围栏后交付仍未通过，关联的事件标记为未恢复。没有 JSON 纠正器的绑定也能用 `context_delivery` 记录交付失败。诊断不会修改评分、泄露字段内容或重新执行工具。
 - `GRAPH_SCOPE_DENIED` 和 `GRAPH_TOOL_NOT_GRANTED` 表示调用在执行前就被拒绝。整个计划在冻结前返回的 `GRAPH_TOOLS_DENIED` 另行统计。
 - `INVALID_ARGUMENT` 需要原生动作决策唯一匹配。读取越界、编辑匹配失败等依据受控的错误结果识别，另核对节点和调用号。重复编号、未知错误或没有再发起请求时，细节可能缺失。
 - `READ_OFFSET_RANGE` 表示起始行超过文件范围。已执行的失败读取只有在同一节点随后成功读取同一文件时才标记恢复。写入和编辑共享同一文件的恢复状态。另一节点或另一文件的成功不会清除失败。未执行的拒绝保留空恢复标志。

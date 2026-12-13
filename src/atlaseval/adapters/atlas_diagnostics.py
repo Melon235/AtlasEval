@@ -4,6 +4,22 @@ import re
 from collections import Counter
 
 _TOOLS = {"file_read", "file_write", "file_edit"}
+_DELIVERY_ISSUES = {
+    "output_truncated",
+    "output_filtered",
+    "unfinished_tool_turn",
+    "unknown_stop",
+    "terminal_output_mismatch",
+    "invalid_text",
+    "invalid_json",
+    "invalid_envelope",
+    "invalid_port_type",
+    "max_bytes_exceeded",
+    "expected_object",
+    "missing_field",
+    "missing_output",
+    "missing_port",
+}
 _NODE_CODES = {
     "MISSING_REQUIRED_CONTEXT",
     "CONTEXT_DENIED",
@@ -223,17 +239,40 @@ def fenced(text, loads, limit):
     return wrapped if len(wrapped.encode()) <= limit else None
 
 
+def _delivery_code(record, row):
+    """Only corroborated Host categories can override a format-only observation."""
+    issue = row.get("delivery_issue") if isinstance(row, dict) else None
+    if type(issue) is not str or issue not in _DELIVERY_ISSUES:
+        return None
+    reason = (
+        "MISSING_REQUIRED_CONTEXT"
+        if issue in {"missing_port", "missing_output"}
+        else "CONTEXT_INVALID"
+    )
+    if (
+        record.status == "failed"
+        and record.reason_code == reason
+        and getattr(record, "delivery_issue", None) == issue
+    ):
+        return "CONTEXT_" + issue.upper()
+    return None
+
+
 def handoff_events(plan, execution, evidence, injected):
     records = evidence.get("execution")
     for idx, n in enumerate(sorted(plan.nodes, key=lambda n: n.wave_level), 1):
         node = n.node_id
         row = records.get(node) if isinstance(records, dict) else None
         check = row.get("json_handoff") if isinstance(row, dict) else None
-        if not isinstance(check, dict) and node not in injected:
+        delivery_code = _delivery_code(execution.nodes[node], row)
+        if not isinstance(check, dict) and node not in injected and not delivery_code:
             continue
         status, code = "unknown", "UNKNOWN"
         recovered = None
-        if isinstance(check, dict) and type(check.get("attempted")) is bool:
+        if delivery_code:
+            # An exact fence restatement can still fail the binding contract.
+            status, code, recovered = "invalid", delivery_code, False
+        elif isinstance(check, dict) and type(check.get("attempted")) is bool:
             state = check.get("status")
             if state == "corrected" and check["attempted"]:
                 status, code, recovered = "invalid", "CONTEXT_INVALID", True
@@ -258,7 +297,9 @@ def handoff_events(plan, execution, evidence, injected):
         yield dict(
             node=idx,
             kind="context",
-            name="json_handoff",
+            name="json_handoff"
+            if isinstance(check, dict) or node in injected
+            else "context_delivery",
             status=status,
             code=code,
             recovered=recovered,

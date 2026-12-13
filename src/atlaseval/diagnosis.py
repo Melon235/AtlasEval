@@ -3,8 +3,9 @@
 import json
 from collections import Counter
 from pathlib import Path
+from typing import get_args
 
-from .domain import Execution, Verdict
+from .domain import DeliveryCode, Execution, Verdict
 from .evidence import verified_grade, verified_run
 from .storage import fingerprint, write_json
 
@@ -71,6 +72,7 @@ _GRAPH = {
 _STAGES = {code: key for key, group in _GRAPH.items() for code in group}
 _TOOLS = {"file_read", "file_write", "file_edit"}
 _ROLES = {"reader", "writer", "final"}
+_DELIVERY_CODES = frozenset(get_args(DeliveryCode))
 _LIMITS = {"tokens", "requests", "run_cost", "cost", "time"}
 
 
@@ -121,6 +123,8 @@ def _events(receipt, graph):
             continue
         native = graph and s.source == "atlas-dag"
         known = _TOOLS if s.kind == "tool" else _ROLES
+        if s.kind == "context":
+            known = {"json_handoff", "context_delivery"}
         events.append(
             dict(
                 kind=s.kind,
@@ -167,6 +171,19 @@ def inspect_grade(grade, agent):
                 e["code"]
                 for e in unresolved
                 if e["code"] and e["code"] not in {"UNKNOWN", "TOOL_ERROR"}
+            }
+        )
+    elif code in {"CONTEXT_INVALID", "MISSING_REQUIRED_CONTEXT"}:
+        details = sorted(
+            {
+                e["code"]
+                for e in events
+                if e["kind"] == "context"
+                and e["status"] == "invalid"
+                and e["node"] is not None
+                and e["node"] in failed_nodes
+                and e["recovered"] is False
+                and e["code"] in _DELIVERY_CODES
             }
         )
     elif code in {"GRAPH_TOOLS_DENIED", "GRAPH_PATH_DENIED"} and t.graph_rejection:

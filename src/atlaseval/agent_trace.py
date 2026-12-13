@@ -11,7 +11,7 @@ from .storage import fingerprint, write_json
 
 _NAMES = frozenset(
     "read worker context write status reader writer final file_read file_write file_edit "
-    "json_handoff read_file read_many_files write_file replace edit_file list_directory "
+    "json_handoff context_delivery read_file read_many_files write_file replace edit_file list_directory "
     "run_shell_command search_file_content glob grep shell ReadFile WriteFile StrReplaceFile "
     "Read Write Bash Edit grep_search edit Shell Glob Grep ReadMediaFile Task TodoWrite reservation_wait requests time tokens cost run_cost".split()
 )

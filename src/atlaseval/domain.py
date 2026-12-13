@@ -494,6 +494,24 @@ class Telemetry(Record):
     staged_outputs: list[str] | None = None
 
 
+DeliveryCode = Literal[
+    "CONTEXT_OUTPUT_TRUNCATED",
+    "CONTEXT_OUTPUT_FILTERED",
+    "CONTEXT_UNFINISHED_TOOL_TURN",
+    "CONTEXT_UNKNOWN_STOP",
+    "CONTEXT_TERMINAL_OUTPUT_MISMATCH",
+    "CONTEXT_INVALID_TEXT",
+    "CONTEXT_INVALID_JSON",
+    "CONTEXT_INVALID_ENVELOPE",
+    "CONTEXT_INVALID_PORT_TYPE",
+    "CONTEXT_MAX_BYTES_EXCEEDED",
+    "CONTEXT_EXPECTED_OBJECT",
+    "CONTEXT_MISSING_FIELD",
+    "CONTEXT_MISSING_OUTPUT",
+    "CONTEXT_MISSING_PORT",
+]
+
+
 class Span(Record):
     kind: Literal["model", "tool", "worker", "write", "context", "budget", "agent", "verifier"]
     name: str = Field(max_length=140)
@@ -532,6 +550,7 @@ class Span(Record):
             "PROVIDER_USAGE_UNKNOWN",
             "TASK_EXECUTION_FAILED",
         ]
+        | DeliveryCode
         | None
     ) = None
     recovered: bool | None = None
