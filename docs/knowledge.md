@@ -2,6 +2,8 @@
 
 AtlasEval 0.9 从同一批成绩、回执和 AgentTrace 生成分析与文档。生成、匿名化、复核均可离线完成，无需评审模型。文档供开发者、知识库或外部 RSI 系统读取。所有建议保留为待复核的文本，AtlasEval 不执行建议，也不会更改原判。
 
+通过 [外部题库命令](benchmarks.md) 生成的 `knowledge.jsonl` 也使用 `atlaseval.knowledge.v1`。这类记录的 `source` 为 `external`，只提供来源明确的事实。引用编号对应同目录的 `trials.jsonl`，请用 `benchmark verify` 结合原生结果复核。
+
 ## 快速体验
 
 在仓库目录中使用 Python 3.12 和 uv。[示例](../configs/knowledge.yaml) 仅使用本机回环网关与模拟模型。它覆盖 8 道工具协议题、两轮、两种重试策略，共 32 次试验。

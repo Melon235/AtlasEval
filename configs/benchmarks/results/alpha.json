@@ -1,0 +1,116 @@
+{
+  "info": {
+    "environment_info": {
+      "domain_name": "retail"
+    },
+    "user_info": {
+      "implementation": "fixture_user",
+      "llm": "example"
+    },
+    "agent_info": {
+      "implementation": "alpha"
+    },
+    "num_trials": 3,
+    "max_steps": 12
+  },
+  "tasks": [
+    {
+      "id": "0",
+      "user_scenario": {
+        "instructions": "Synthetic user asks for lookup on an example order."
+      },
+      "initial_state": null,
+      "evaluation_criteria": {
+        "actions": [
+          {
+            "action_id": "a1",
+            "name": "lookup",
+            "arguments": {
+              "order_id": "demo-order"
+            }
+          }
+        ],
+        "reward_basis": [
+          "DB"
+        ]
+      }
+    },
+    {
+      "id": "1",
+      "user_scenario": {
+        "instructions": "Synthetic user asks for return_item on an example order."
+      },
+      "initial_state": null,
+      "evaluation_criteria": {
+        "actions": [
+          {
+            "action_id": "a1",
+            "name": "return_item",
+            "arguments": {
+              "order_id": "demo-order"
+            }
+          }
+        ],
+        "reward_basis": [
+          "DB"
+        ]
+      }
+    }
+  ],
+  "simulations": [
+    {
+      "id": "alpha-0",
+      "task_id": "0",
+      "trial": 0,
+      "reward_info": {
+        "reward": 1
+      },
+      "termination_reason": "user_stop"
+    },
+    {
+      "id": "alpha-1",
+      "task_id": "0",
+      "trial": 1,
+      "reward_info": {
+        "reward": 1
+      },
+      "termination_reason": "user_stop"
+    },
+    {
+      "id": "alpha-2",
+      "task_id": "0",
+      "trial": 2,
+      "reward_info": {
+        "reward": 1
+      },
+      "termination_reason": "user_stop"
+    },
+    {
+      "id": "alpha-3",
+      "task_id": "1",
+      "trial": 0,
+      "reward_info": {
+        "reward": 1
+      },
+      "termination_reason": "user_stop"
+    },
+    {
+      "id": "alpha-4",
+      "task_id": "1",
+      "trial": 1,
+      "reward_info": {
+        "reward": 0.5
+      },
+      "termination_reason": "user_stop"
+    },
+    {
+      "id": "alpha-5",
+      "task_id": "1",
+      "trial": 2,
+      "reward_info": {
+        "reward": 0
+      },
+      "termination_reason": "max_steps"
+    }
+  ]
+}

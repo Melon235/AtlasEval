@@ -12,6 +12,7 @@ from pydantic import ValidationError
 from .adapters.atlas import project
 from .config import load
 from .engine import execute, plan, regrade
+from .external.cli import commands as benchmark_commands
 from .metrics import context_summary
 from .report import render
 from .storage import read_json, write_json
@@ -33,6 +34,9 @@ def errors():
         else:
             typer.echo(f"Error: {e}", err=True)
         raise typer.Exit(2) from e
+
+
+app.add_typer(benchmark_commands(errors), name="benchmark")
 
 
 @app.command("budget")

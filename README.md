@@ -2,9 +2,28 @@
 
 AtlasEval 是面向完整 Agent 的评测框架。提供任务、工作区和受控服务，记录 Agent 的模型调用、工具操作与委派，独立验证最终产物和可观测副作用。可以比较多个 Agent，也可以对同一个 Agent 的版本、并发度和重试策略做回归测试。
 
-**0.9.0** 支持 AtlasRuntime、Qwen Code、Kimi Code、外部命令、HTTP 服务和 Python 插件。Harbor 负责部分 Agent 的执行环境，AtlasEval 负责实验设计、证据、判分和统计。
+**0.10.0** 支持 AtlasRuntime、Qwen Code、Kimi Code、外部命令、HTTP 服务和 Python 插件。Harbor 负责部分 Agent 的执行环境，AtlasEval 负责实验设计、证据、判分和统计。
 
-[使用指南](docs/guide.md) · [能力画像与评测知识](docs/knowledge.md) · [执行轨迹与故障重放](docs/trace.md) · [配对实验](docs/study.md) · [LLM 评审与下游复用](docs/rsi.md) · [设计草案](docs/design.md) · [框架调研与源码索引](docs/research.md) · [实验协议](docs/protocol.md) · [接入与扩展](docs/integration.md) · [第三方来源](THIRD_PARTY.md)
+[使用指南](docs/guide.md) · [外部题库与成绩核验](docs/benchmarks.md) · [能力画像与评测知识](docs/knowledge.md) · [执行轨迹与故障重放](docs/trace.md) · [配对实验](docs/study.md) · [LLM 评审与下游复用](docs/rsi.md) · [设计草案](docs/design.md) · [框架调研与源码索引](docs/research.md) · [实验协议](docs/protocol.md) · [接入与扩展](docs/integration.md) · [第三方来源](THIRD_PARTY.md)
+
+## 使用外部题库对照 Agent
+
+`atlaseval benchmark` 支持 **SWE-bench、Terminal-Bench 2.0 和 τ²-Bench 文本任务**。可锁定题目和试次、导出输入、生成原生运行参数，再从上游结果生成同题对照、缺失清单和可复核的知识记录。上游工具负责实际执行和判分。外部成绩与 AtlasEval 独立判分分开保存。
+
+以下示例在 Bash 中使用两组合成结果，每组 2 题、每题 3 次。准备 Python 3.12 和 uv 后在仓库根目录运行。全程无需模型、Docker 或第三方评测程序。
+
+```bash
+uv sync --locked
+OUT=$(mktemp -d)
+B=configs/benchmarks
+uv run --no-sync atlaseval benchmark prepare tau2-bench "$B/retail" --domain retail \
+  --samples 3 --fixture --revision synthetic-1 --out "$OUT/pack"
+INPUTS=("$OUT/pack" "$B/retail" --result "alpha=$B/results/alpha.json" --result "beta=$B/results/beta.json")
+uv run --no-sync atlaseval benchmark score "${INPUTS[@]}" --out "$OUT/report" --require-complete
+uv run --no-sync atlaseval benchmark verify "${INPUTS[@]}" --report "$OUT/report"
+```
+
+打开 `$OUT/report/report.html` 查看平均奖励、`pass^k` 和逐次证据。接入真实题库前请阅读[原生环境、费用边界与指标口径](docs/benchmarks.md)。
 
 ## 从一次评测生成可复核的知识文档
 

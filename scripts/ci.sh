@@ -12,4 +12,11 @@ uv run --frozen atlaseval trace "$smoke_root"/portable-*/
 uv run --frozen atlaseval knowledge "$smoke_root"/portable-*/ --anonymous
 uv run --frozen atlaseval verify-knowledge "$smoke_root"/portable-*/ "$smoke_root"/portable-*/knowledge/*/
 uv run --frozen atlaseval dashboard --root "$smoke_root"
+bench=configs/benchmarks
+uv run --frozen atlaseval benchmark prepare tau2-bench "$bench/retail" --domain retail \
+    --samples 3 --fixture --revision synthetic-1 --out "$smoke_root/pack"
+inputs=("$smoke_root/pack" "$bench/retail" --result "alpha=$bench/results/alpha.json" \
+    --result "beta=$bench/results/beta.json")
+uv run --frozen atlaseval benchmark score "${inputs[@]}" --out "$smoke_root/report" --require-complete
+uv run --frozen atlaseval benchmark verify "${inputs[@]}" --report "$smoke_root/report"
 uv build --offline

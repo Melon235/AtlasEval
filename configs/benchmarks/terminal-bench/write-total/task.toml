@@ -1,0 +1,15 @@
+schema_version = "1.4"
+
+[task]
+name = "terminal-bench/write-total"
+description = "Synthetic AtlasEval adapter check. Not an official benchmark task."
+
+[agent]
+timeout_sec = 30.0
+
+[verifier]
+timeout_sec = 30.0
+
+[environment]
+cpus = 1
+memory_mb = 512

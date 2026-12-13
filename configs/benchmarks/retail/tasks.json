@@ -1,0 +1,44 @@
+[
+  {
+    "id": "0",
+    "user_scenario": {
+      "instructions": "Synthetic user asks for lookup on an example order."
+    },
+    "initial_state": null,
+    "evaluation_criteria": {
+      "actions": [
+        {
+          "action_id": "a1",
+          "name": "lookup",
+          "arguments": {
+            "order_id": "demo-order"
+          }
+        }
+      ],
+      "reward_basis": [
+        "DB"
+      ]
+    }
+  },
+  {
+    "id": "1",
+    "user_scenario": {
+      "instructions": "Synthetic user asks for return_item on an example order."
+    },
+    "initial_state": null,
+    "evaluation_criteria": {
+      "actions": [
+        {
+          "action_id": "a1",
+          "name": "return_item",
+          "arguments": {
+            "order_id": "demo-order"
+          }
+        }
+      ],
+      "reward_basis": [
+        "DB"
+      ]
+    }
+  }
+]
