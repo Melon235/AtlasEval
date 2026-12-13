@@ -19,4 +19,11 @@ inputs=("$smoke_root/pack" "$bench/retail" --result "alpha=$bench/results/alpha.
     --result "beta=$bench/results/beta.json")
 uv run --frozen atlaseval benchmark score "${inputs[@]}" --out "$smoke_root/report" --require-complete
 uv run --frozen atlaseval benchmark verify "${inputs[@]}" --report "$smoke_root/report"
+uv run --frozen python scripts/prepare_benchmark_demo.py "$smoke_root/demo"
+uv run --frozen atlaseval benchmark prepare swe-bench "$smoke_root/demo/swe.json" \
+    --revision demo --fixture --out "$smoke_root/swe-pack"
+external=("$smoke_root/swe-pack" "$smoke_root/demo/swe.json" configs/benchmark-demo.yaml)
+uv run --frozen atlaseval benchmark run "${external[@]}" --allow-command \
+    --repo-root "$smoke_root/demo/repos" --out "$smoke_root/delivery"
+uv run --frozen atlaseval benchmark verify-run "${external[@]}" "$smoke_root/delivery"
 uv build --offline

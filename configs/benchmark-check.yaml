@@ -1,0 +1,21 @@
+# Real clients, synthetic model. Only for exercising transport and scoring.
+name: three-clients-offline
+model: deepseek-flash
+gateway:
+  provider: offline
+  currency: CNY
+  input_per_million: 0
+  output_per_million: 0
+  max_output: 4096
+  thinking: enabled
+  reasoning_effort: high
+  bind: 0.0.0.0
+  docker_host: auto
+agents:
+  - {name: atlas, kind: atlas, mode: planned_dag, limits: &cap {tokens: 100000, requests: 8}}
+  - {name: qwen, kind: qwen, version: "0.29.9", limits: *cap}
+  - {name: kimi, kind: kimi, version: "2.10.0", limits: *cap}
+timeout_seconds: 200
+jobs: 2
+grade_swe: true
+verifier_timeout_seconds: 120

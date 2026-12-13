@@ -262,7 +262,8 @@ def run(req: Request) -> Response:
         argv.append("--no-sandbox")
         if req.source_root:
             argv = [*pinned_python(req), *argv[1:]]
-    env = {**os.environ, "ATLASOS_WORKSPACE_ROOTS": str(req.workspace.parent)}
+    env = dict(os.environ if req.client_env is None else req.client_env)
+    env["ATLASOS_WORKSPACE_ROOTS"] = str(req.workspace.parent)
     if req.base_url or not req.agent.live:
         env.pop(req.key_env, None)
     if req.base_url:

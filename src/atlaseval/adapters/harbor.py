@@ -70,31 +70,13 @@ def project(result: dict, trace: Path) -> Telemetry:
     )
 
 
-def run(req: Request, *, dry_run: bool = False) -> Response:
-    task = build_task(req)
-    agent = AGENTS[req.agent.kind]
-    jobs = req.scratch / "jobs"
-    args = [
-        os.environ.get("HARBOR_BIN", "harbor"),
-        "run",
-        "--path",
-        str(task),
-        "--agent",
-        agent,
-        "--jobs-dir",
-        str(jobs),
-        "--job-name",
-        "trial",
-        "--env",
-        "docker",
-        "--n-concurrent",
-        "1",
-        "--max-retries",
-        "0",
-        "--disable-verification",
-        "--quiet",
-    ]
-    env = {**os.environ, "HARBOR_DISABLE_TELEMETRY": "1", "LITELLM_LOCAL_MODEL_COST_MAP": "True"}
+def configure_client(req: Request, args: list[str], *, dry_run=False, custom_image=False):
+    agent = AGENTS.get(req.agent.kind)
+    env = {
+        **(os.environ if req.client_env is None else req.client_env),
+        "HARBOR_DISABLE_TELEMETRY": "1",
+        "LITELLM_LOCAL_MODEL_COST_MAP": "True",
+    }
     if req.base_url or not req.agent.live:
         env.pop(req.key_env, None)
     env.pop("OPEN_SANDBOX_API_KEY", None)
@@ -124,10 +106,38 @@ def run(req: Request, *, dry_run: bool = False) -> Response:
         if req.base_url:
             for name in ("NO_PROXY", "no_proxy"):
                 args.extend(["--agent-env", f"{name}={endpoint.hostname},localhost,127.0.0.1"])
-        if os.environ.get("ATLAS_EVAL_CLIENT_IMAGE"):
+        if custom_image and os.environ.get("ATLAS_EVAL_CLIENT_IMAGE"):
             args.extend(["--agent-kwarg", "skip_install=true"])
         if req.agent.version:
             args.extend(["--agent-kwarg", "version=" + req.agent.version])
+    return env
+
+
+def run(req: Request, *, dry_run: bool = False) -> Response:
+    task = build_task(req)
+    agent = AGENTS[req.agent.kind]
+    jobs = req.scratch / "jobs"
+    args = [
+        os.environ.get("HARBOR_BIN", "harbor"),
+        "run",
+        "--path",
+        str(task),
+        "--agent",
+        agent,
+        "--jobs-dir",
+        str(jobs),
+        "--job-name",
+        "trial",
+        "--env",
+        "docker",
+        "--n-concurrent",
+        "1",
+        "--max-retries",
+        "0",
+        "--disable-verification",
+        "--quiet",
+    ]
+    env = configure_client(req, args, dry_run=dry_run, custom_image=True)
     # Harbor enforces the agent limit; its container setup has a separate watchdog.
     try:
         # Harbor handles SIGTERM by cancelling its trial and removing the Compose project.

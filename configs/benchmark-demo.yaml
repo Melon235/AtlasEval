@@ -1,0 +1,17 @@
+# Synthetic patch delivery only. Neither command uses a model or a verifier.
+name: patch-demo
+timeout_seconds: 15
+jobs: 2
+agents:
+  - name: unchanged
+    kind: command
+    command: ["{python}", "-c", "print('{}')"]
+  - name: edit
+    kind: command
+    command:
+      - "{python}"
+      - "-c"
+      - |
+        import json, sys
+        source = json.load(sys.stdin)["files"]["total.py"]
+        print(json.dumps({"files": {"total.py": source.replace("a - b", "a + b")}}))

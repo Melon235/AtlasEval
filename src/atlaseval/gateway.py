@@ -288,7 +288,11 @@ class Meter:
                 code, error = fault_reply(fault)
                 return code, error
             if self.cfg.provider == "offline":
-                code, payload = mock_completion(body)
+                code, payload = (
+                    mock_completion(body, planner=True)
+                    if self.agent.mode == "planned_dag" and ordinal == 1
+                    else mock_completion(body)
+                )
                 if self.agent.kind == "lab" and not body.get("stream"):
                     reply = json.loads(payload)
                     reply["choices"][0]["message"]["content"] = (
@@ -406,8 +410,23 @@ def fault_reply(effect):
     ], {"error": {"message": effect}}
 
 
-def mock_completion(body):
+def mock_completion(body, *, planner=False):
     text = "offline"
+    if planner and (body.get("response_format") or {}).get("type") == "json_object":
+        # Exercise the planner contract without suggesting any task-specific file or answer.
+        text = json.dumps(
+            {
+                "nodes": [
+                    {
+                        "node_id": "final",
+                        "title": "Offline check",
+                        "objective": "Return the offline connectivity check result.",
+                        "profile_alias": "research_worker",
+                    }
+                ],
+                "final_node": "final",
+            }
+        )
     usage = {
         "prompt_tokens": 12,
         "completion_tokens": 2,

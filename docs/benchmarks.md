@@ -2,7 +2,7 @@
 
 [返回首页](../README.md) · [能力与知识](knowledge.md) · [独立判分协议](protocol.md)
 
-AtlasEval 0.10 可以把同一份选题交给多个系统，再核对原生结果，适合比较真实任务表现。系统可以是不同 Agent，也可以是同一 Agent 的两个版本。先从[首页的合成示例](../README.md#使用外部题库对照-agent)运行完整流程，或用 `atlaseval benchmark list` 查看协议。
+从 0.10 起，AtlasEval 可以把同一份选题交给多个系统，再核对原生结果，适合比较真实任务表现。系统可以是不同 Agent，也可以是同一 Agent 的两个版本。先从[首页的合成示例](../README.md#使用外部题库对照-agent)运行完整流程，或用 `atlaseval benchmark list` 查看协议。
 
 | 题库 | 本地输入 | 执行与验证 | 成绩及匹配依据 |
 | --- | --- | --- | --- |
@@ -14,9 +14,9 @@ AtlasEval 0.10 可以把同一份选题交给多个系统，再核对原生结�
 
 - `prepare`、`predictions`、`plan`、`score`、`verify` 均在本地读写数据。无需安装上游依赖，不会运行下载的任务、执行 shell 字符串或调用模型。
 - `plan` 输出原生参数数组 `argv`，标记 `executed=false`、`budget_enforced=false`。请检查选题、Agent 和隔离条件，在受控环境中使用相应的上游工具。参数可能含空格、方括号和竖线，须逐项传递，勿拼接后交给 shell。可执行文件、模型与容器可用性由上游检查。
-- **上游程序独立计费**。它们没有接入 AtlasEval 的 `--live` 开关和共享预算。模型 Agent、模拟用户、判题模型和远程容器可能各自产生费用。原生工具需单独限额。版本号和模型配置由操作者声明，导入不会得到官方榜单认证。
+- **手动启动的上游程序独立计费**。它们没有接入 AtlasEval 的 `--live` 开关和共享预算。模型 Agent、模拟用户、判题模型和远程容器可能各自产生费用。原生工具需单独限额。版本号和模型配置由操作者声明，导入不会得到官方榜单认证。
 - 保留原始题库、原生结果、选题清单和两个校验值。给 Agent 的每次请求只取 `agent-inputs.jsonl` 的对应行和允许的环境。请隔离题库原件、其余题目、清单、验证器、模拟用户状态和日志。即使导出时使用了字段白名单，题面仍可能含不可信内容。
-- 本版本不把公网题库转成 AtlasEval 内部的 `Grade`，不自动接管 AtlasRuntime、Qwen Code 或 Kimi Code 的上游执行。用 `evaluate` 做有统一网关和独立判题的内部实验，用 `benchmark` 管理外部证据。避免把不同基准的分数相加。
+- 从 0.11 起，可用 [`benchmark run`](dispatch.md) 从同一份选题包调度支持的 Agent 和上游验证器，使用统一模型网关与费用上限。保留原生评分语义。内部独立判题继续使用 `evaluate`。
 
 ## 1. 锁定选题
 
@@ -54,7 +54,7 @@ PATCHES=/data/candidate/patches
   --predictions "$OUT/export/predictions.jsonl"
 ```
 
-原生 harness 需要 Python 包 `swebench`、Docker 和相关镜像。一次运行每实例只接收一份预测。采用标准聚合 JSON（schema 1 或 2），当前上游通常写入 `logs/run_evaluation/<run_id>/results.json`。导入时解析已解决、未解决、空补丁、错误和未提交集合，同时核对 ID、计数和集合之间的关系。上游只有 ID 时无法凭回执确认原始 commit、补丁作者或模型身份。
+原生 harness 需要 Python 包 `swebench`、Docker 和相关镜像。一次运行每实例只接收一份预测。采用标准聚合 JSON（schema 1 或 2），已验证的上游提交写入 `logs/evaluation/<run_id>/results.json`，部分旧版本使用 `logs/run_evaluation/`。导入时解析已解决、未解决、空补丁、错误和未提交集合，同时核对 ID、计数和集合之间的关系。上游只有 ID 时无法凭回执确认原始 commit、补丁作者或模型身份。
 
 ### Terminal-Bench 2.0
 

@@ -47,6 +47,18 @@ def render(report: dict, rows: list[dict]):
         if x
     )
     notice = "按上游格式导入，未独立复判或提交官方榜单。"
+    campaign = report.get("campaign")
+    if campaign:
+        gateway = campaign["gateway"] or {}
+        origin = "合成验收样例" if scope["fixture"] else "AtlasEval 调度"
+        if gateway.get("provider") == "offline":
+            origin += " · 离线模拟模型"
+        notice = (
+            "仅验证接入流程，不能推断模型能力。"
+            if scope["fixture"] or gateway.get("provider") == "offline"
+            else "由原生验证器判分，未提交官方榜单。"
+        )
+        subtitle += " · " + campaign["lane"]
     html = [
         f"""<!doctype html><html lang="zh-CN"><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
@@ -92,10 +104,49 @@ def render(report: dict, rows: list[dict]):
             for k, v in agents.items()
         ],
     )
+    if campaign:
+        meta = {a["name"]: a for a in campaign["agents"]}
+        condition = f"时限 {campaign['timeout_seconds']} 秒。"
+        if gateway:
+            thought = gateway.get("thinking") or "未指定"
+            if gateway["provider"] == "offline":
+                condition += "使用离线响应。"
+            else:
+                condition += f"模型 {campaign['model']}。"
+            thinking = {"enabled": "开启", "disabled": "关闭"}.get(thought, "未指定")
+            condition += f"思考模式{thinking}。"
+            if gateway.get("run_cost"):
+                condition += f"本轮费用上限 {gateway['run_cost']} {gateway['currency']}。"
+        if scope["suite"] == "tau2-bench":
+            condition += "模拟用户及辅助判分单独计量。"
+
+        def cost(v):
+            values = [v["usage"][k]["estimated_cost"] for k in ("agent", "simulator")]
+            return "—" if None in values else f"{sum(values):.6f}"
+
+        table(
+            "执行条件与用量",
+            condition,
+            ["Agent", "运行方式", "请求", "Token", "模拟端请求", "模拟端 Token", "总估算费用"],
+            [
+                [
+                    label,
+                    meta[label]["mode"] if meta[label]["kind"] == "atlas" else meta[label]["kind"],
+                    v["usage"]["agent"]["requests"],
+                    v["usage"]["agent"]["tokens"],
+                    v["usage"]["simulator"]["requests"],
+                    v["usage"]["simulator"]["tokens"],
+                    cost(v),
+                ]
+                for label, v in agents.items()
+            ],
+        )
     if scope["suite"] == "swe-bench":
         table(
             "解决率",
-            "沿用上游固定分母。空补丁、错误和未提交项均不计为已解决。环境故障单列。",
+            "只有全组收到有效判分后才显示解决率。待判补丁保存在 predictions 目录。"
+            if campaign
+            else "沿用上游固定分母。空补丁、错误和未提交项均不计为已解决。环境故障单列。",
             ["Agent", "已解决", "空补丁", "环境故障", "解决率"],
             [
                 [

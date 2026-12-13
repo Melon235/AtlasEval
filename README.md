@@ -2,13 +2,33 @@
 
 AtlasEval 是面向完整 Agent 的评测框架。提供任务、工作区和受控服务，记录 Agent 的模型调用、工具操作与委派，独立验证最终产物和可观测副作用。可以比较多个 Agent，也可以对同一个 Agent 的版本、并发度和重试策略做回归测试。
 
-**0.10.0** 支持 AtlasRuntime、Qwen Code、Kimi Code、外部命令、HTTP 服务和 Python 插件。Harbor 负责部分 Agent 的执行环境，AtlasEval 负责实验设计、证据、判分和统计。
+**0.11.0** 支持 AtlasRuntime、Qwen Code、Kimi Code、外部命令、HTTP 服务和 Python 插件。Harbor 负责部分 Agent 的执行环境，AtlasEval 负责实验设计、证据、判分和统计。
 
-[使用指南](docs/guide.md) · [外部题库与成绩核验](docs/benchmarks.md) · [能力画像与评测知识](docs/knowledge.md) · [执行轨迹与故障重放](docs/trace.md) · [配对实验](docs/study.md) · [LLM 评审与下游复用](docs/rsi.md) · [设计草案](docs/design.md) · [框架调研与源码索引](docs/research.md) · [实验协议](docs/protocol.md) · [接入与扩展](docs/integration.md) · [第三方来源](THIRD_PARTY.md)
+[使用指南](docs/guide.md) · [外部任务调度](docs/dispatch.md) · [外部题库与成绩核验](docs/benchmarks.md) · [能力画像与评测知识](docs/knowledge.md) · [执行轨迹与故障重放](docs/trace.md) · [配对实验](docs/study.md) · [LLM 评审与下游复用](docs/rsi.md) · [设计草案](docs/design.md) · [框架调研与源码索引](docs/research.md) · [实验协议](docs/protocol.md) · [接入与扩展](docs/integration.md) · [第三方来源](THIRD_PARTY.md)
+
+## 调度外部任务
+
+`benchmark run` 统一安排 AtlasRuntime、Qwen Code 和 Kimi Code 的任务、模型网关、思考模式、超时与费用上限。SWE-bench 以 Git 补丁交付，Terminal-Bench 可选择原生终端或工作区交接，τ²-Bench 由上游模拟用户和执行业务工具。支持范围和不同执行环境的限制见[调度指南](docs/dispatch.md)。
+
+下面用自写示例验证 Git 工作区隔离、补丁生成和证据复核。只需 Python 3.12、uv 和 Git，检查[两个离线命令](configs/benchmark-demo.yaml)后在仓库根目录使用 Bash 运行。
+
+```bash
+uv sync --locked
+OUT=$(mktemp -d)
+AE=.venv/bin/atlaseval
+uv run --no-sync python scripts/prepare_benchmark_demo.py "$OUT/demo"
+"$AE" benchmark prepare swe-bench "$OUT/demo/swe.json" --revision demo --fixture --out "$OUT/pack"
+ARGS=("$OUT/pack" "$OUT/demo/swe.json" configs/benchmark-demo.yaml)
+"$AE" benchmark run "${ARGS[@]}" --dry-run
+"$AE" benchmark run "${ARGS[@]}" --repo-root "$OUT/demo/repos" --allow-command --out "$OUT/run"
+"$AE" benchmark verify-run "${ARGS[@]}" "$OUT/run"
+```
+
+`$OUT/run/predictions` 中一份补丁修改了加法函数，另一份为空。两份都标记为待判。要执行原生验证，请按[上游环境说明](docs/dispatch.md)准备对应的验证器和隔离环境。
 
 ## 使用外部题库对照 Agent
 
-`atlaseval benchmark` 支持 **SWE-bench、Terminal-Bench 2.0 和 τ²-Bench 文本任务**。可锁定题目和试次、导出输入、生成原生运行参数，再从上游结果生成同题对照、缺失清单和可复核的知识记录。上游工具负责实际执行和判分。外部成绩与 AtlasEval 独立判分分开保存。
+`atlaseval benchmark` 支持 **SWE-bench、Terminal-Bench 2.0 和 τ²-Bench 文本任务**。可锁定题目和试次、导出输入、生成原生运行参数，再从上游结果生成同题对照、缺失清单和可复核的知识记录。也可以单独导入上游已经完成的实验。外部成绩与 AtlasEval 独立判分分开保存。
 
 以下示例在 Bash 中使用两组合成结果，每组 2 题、每题 3 次。准备 Python 3.12 和 uv 后在仓库根目录运行。全程无需模型、Docker 或第三方评测程序。
 

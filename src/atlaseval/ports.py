@@ -24,6 +24,7 @@ class Request:
     source_root: Path | None = None
     write_paths: tuple[str, ...] = ()
     task_faults: list[Fault] | None = None
+    client_env: dict[str, str] | None = field(default=None, repr=False)
 
 
 @dataclass(frozen=True)

@@ -40,8 +40,8 @@ class Tree:
         return dest
 
 
-def resolve(source: GitSource) -> Tree:
-    repo = os.getenv(source.repo_env)
+def resolve(source: GitSource, *, local: Path | None = None) -> Tree:
+    repo = local if local is not None else os.getenv(source.repo_env)
     if not repo or not Path(repo).is_dir():
         raise ValueError(f"set {source.repo_env} to a local repository")
     env = {k: os.environ[k] for k in ("PATH", "SYSTEMROOT") if k in os.environ}

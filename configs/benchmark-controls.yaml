@@ -1,0 +1,5 @@
+name: harbor-controls
+timeout_seconds: 180
+agents:
+  - {name: empty, kind: harbor-nop}
+  - {name: reference, kind: harbor-oracle}

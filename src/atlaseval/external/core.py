@@ -173,13 +173,20 @@ def _comparison(left: str, right: str, stats: dict, rows: dict, n: int):
 
 def analyze(data: Dataset, results: list[str]):
     runner = adapter(data.scope.suite)
-    stats, rows = {}, {}
+    runs = {}
     for spec in sorted(results):
         name, sep, filename = spec.partition("=")
         identifier(name)
-        if name in stats or not sep or not filename:
+        if name in runs or not sep or not filename:
             raise ValueError("provide one unique --result LABEL=PATH per agent")
-        run = runner.results(data, Path(filename))
+        runs[name] = runner.results(data, Path(filename))
+    return summarize(data, runs)
+
+
+def summarize(data: Dataset, runs: dict[str, Run]):
+    runner = adapter(data.scope.suite)
+    stats, rows = {}, {}
+    for name, run in sorted(runs.items()):
         rows[name] = _normalize(data, name, run)
         stats[name] = _stats(data, run, rows[name])
         stats[name]["receipt_sha256"] = run.receipt
@@ -232,6 +239,7 @@ def _facts(report, rows):
             "condition": scope["split"],
             "statement": statement,
             "scope": scope,
+            **({"campaign": report["campaign"]} if "campaign" in report else {}),
             "manifest_sha256": report["manifest_sha256"],
             "evidence_sha256": digest,
             "refs": by_agent[label],
@@ -246,9 +254,12 @@ def _facts(report, rows):
 
 
 def artifacts(data: Dataset, results: list[str]):
+    return build_report(*analyze(data, results))
+
+
+def build_report(report, rows):
     from .report import render
 
-    report, rows = analyze(data, results)
     trials = jsonl(rows)
     report["trials_sha256"] = sha(trials)
     facts = jsonl(_facts(report, rows))

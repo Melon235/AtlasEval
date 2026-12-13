@@ -1,4 +1,4 @@
-"""Offline command group. Never execute a benchmark task or a user command."""
+"""External tasks. Only the explicit run command can execute trusted tools."""
 
 import json
 from pathlib import Path
@@ -19,9 +19,7 @@ def echo(value):
 
 
 def commands(errors):
-    app = typer.Typer(
-        no_args_is_help=True, help="Prepare external tasks and audit native scores offline."
-    )
+    app = typer.Typer(no_args_is_help=True, help="Prepare, run and audit external benchmarks.")
 
     @app.command("list")
     def suites():
@@ -142,5 +140,50 @@ def commands(errors):
                     raise ValueError("score digest differs from the pinned report")
                 summary.update(scores_sha256=digest, verified_files=len(files))
             echo(summary)
+
+    @app.command("run")
+    def launch(
+        pack: Path,
+        source: Path,
+        config: Path,
+        out: Path | None = None,
+        repo_root: Path | None = None,
+        dry_run: bool = False,
+        allow_command: bool = False,
+        live: bool = False,
+        manifest_sha256: str | None = None,
+        require_complete: bool = False,
+    ):
+        """Schedule tasks, or execute inspected agents and harnesses with --allow-command."""
+        from .campaign import load_campaign, schedule
+        from .dispatch import run
+
+        with errors():
+            data = reopen(pack, source, manifest_sha256)
+            cfg = load_campaign(config)
+            if dry_run:
+                echo(schedule(data, cfg))
+                return
+            if out is None:
+                raise ValueError("provide a new --out directory")
+            summary = run(
+                data, source, cfg, out, repos=repo_root, live=live, allow_command=allow_command
+            )
+            echo(summary)
+            if not summary["complete"] and (
+                require_complete or summary["scored"] + summary["pending"] != summary["slots"]
+            ):
+                raise typer.Exit(1)
+
+    @app.command("verify-run")
+    def verify_campaign(
+        pack: Path, source: Path, config: Path, run_dir: Path, seal_sha256: str | None = None
+    ):
+        """Recompute a run report and verify all records, predictions and plan without execution."""
+        from .campaign import load_campaign
+        from .dispatch import verify_run
+
+        with errors():
+            echo(verify_run(reopen(pack, source), load_campaign(config), run_dir, seal_sha256))
 
     return app
