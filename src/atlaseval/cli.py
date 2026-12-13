@@ -14,6 +14,7 @@ from .config import load
 from .engine import execute, plan, regrade
 from .external.cli import commands as benchmark_commands
 from .metrics import context_summary
+from .reliability.cli import register as reliability_commands
 from .report import render
 from .storage import read_json, write_json
 
@@ -37,6 +38,7 @@ def errors():
 
 
 app.add_typer(benchmark_commands(errors), name="benchmark")
+reliability_commands(app, errors)
 
 
 @app.command("budget")

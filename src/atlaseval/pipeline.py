@@ -6,6 +6,8 @@ from pathlib import Path
 import yaml
 
 from . import agent_trace, diagnosis, engine, evidence, knowledge, report, review, study
+from .reliability import inputs, statistics
+from .reliability.report import publish as reliability_report
 from .storage import fingerprint, read_json, write_json
 from .study_report import ACTIONS
 
@@ -34,6 +36,9 @@ def evaluate(exp, out: Path, *, live=False, allow_command=False, reviewer: Path 
     manifest, _, grades = evidence.verify(root, revision)
     report.render(root, revision)
     paired = study.publish(root, revision)
+    reliability = reliability_report(
+        statistics.compare(inputs.internal(root, revision)), out=root / "reliability"
+    )
     diagnostic, _ = diagnosis.publish(root, revision)
     trace, trace_stats = agent_trace.publish(root, revision)
     package, assessment = knowledge.publish(root, revision)
@@ -50,6 +55,7 @@ def evaluate(exp, out: Path, *, live=False, allow_command=False, reviewer: Path 
     request = review.run_review(root)
     links = {
         "scores": "report.html",
+        "reliability": "reliability/report.html",
         "regrade": str((revision / "report.html").relative_to(root)),
         "study": str((paired / "report.html").relative_to(root)),
         "decisions": str((paired / "decisions.jsonl").relative_to(root)),
@@ -84,6 +90,7 @@ def evaluate(exp, out: Path, *, live=False, allow_command=False, reviewer: Path 
         unknown=unknown,
         decisions=decisions,
         regrade_verified=True,
+        reliability_sha256=reliability["summary_sha256"],
         auto_apply=False,
         links=links,
         review="exported",
@@ -118,6 +125,7 @@ def page(exp, summary, arms):
         <b>{escape(d["recommendation"])}</b></section>""")
     nav = {
         "scores": "原始成绩",
+        "reliability": "统计与回归",
         "regrade": "复判",
         "study": "配对分析",
         "diagnosis": "故障诊断",

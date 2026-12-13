@@ -88,6 +88,24 @@ def test_git_pipeline_does_not_use_checkout_or_share_scratch(tmp_path, study_con
     assert decision["state"] == "limited_transfer" and not data["auto_apply"]
     assert all((root / p).is_file() for p in data["links"].values())
     assert decision["commits"]["next"] in (root / "evaluation.json").read_text()
+    assert data["links"]["reliability"] == "reliability/report.html"
+    rel = read_json(root / "reliability/summary.json")["comparisons"][0]
+    assert rel["candidate_identity"]["version"] == decision["commits"]["next"]
+    assert rel["overall"]["delta"] == decision["delta"]
+    assert (
+        runner.invoke(
+            app,
+            [
+                "reliability",
+                str(root),
+                "--verify",
+                str(root / "reliability"),
+                "--summary-sha256",
+                data["reliability_sha256"],
+            ],
+        ).exit_code
+        == 0
+    )
     (rev,) = (root / "regrades").iterdir()
     assert runner.invoke(app, ["verify", str(root), "--regrade", str(rev)]).exit_code == 0
     m, _, gs = verify(root, rev)

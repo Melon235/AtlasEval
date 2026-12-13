@@ -38,9 +38,17 @@ def _records(path: Path):
     return dict(zip(keys, rows, strict=True)), sha(raw)
 
 
+def _single(data: Dataset):
+    if data.scope.samples != 1:
+        raise ValueError(
+            "native SWE-bench requires one prediction per instance. Use benchmark run for repeats"
+        )
+
+
 def predictions(data: Dataset, patches: Path, agent: str, out: Path):
     if data.scope.suite != SWEBench.name:
         raise ValueError("patch export requires swe-bench")
+    _single(data)
     directory(patches)
     if {p.name for p in patches.iterdir()} != {key + ".patch" for key in data.cases}:
         raise ValueError("expected exactly one <instance_id>.patch per selected task")
@@ -63,8 +71,8 @@ class SWEBench:
     binding = "instance_ids"
 
     def load(self, source: Path, scope: Scope, ids: list[str]) -> Dataset:
-        if scope.domain or scope.samples != 1:
-            raise ValueError("SWE-bench expects one prediction per instance, no domain")
+        if scope.domain:
+            raise ValueError("SWE-bench does not accept a domain")
         rows, digest = _records(source)
         cases = {}
         for key in select(set(rows), ids):
@@ -87,6 +95,7 @@ class SWEBench:
         return Dataset(scope, digest, cases)
 
     def command(self, data: Dataset, source: Path, opt: Options) -> list[str]:
+        _single(data)
         if not opt.predictions or opt.model or opt.user_model:
             raise ValueError("swe-bench requires --predictions and no model flags")
         rows, _ = _records(opt.predictions)
@@ -114,6 +123,7 @@ class SWEBench:
         ]
 
     def results(self, data: Dataset, path: Path) -> Run:
+        _single(data)
         report, digest = document(path)
         if type(report["schema_version"]) is not int or report["schema_version"] not in (1, 2):
             raise ValueError("unsupported SWE-bench report schema")

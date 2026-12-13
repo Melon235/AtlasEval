@@ -1,0 +1,11 @@
+# Deterministic controls for exercising repeated comparisons, never a model leaderboard.
+name: statistics
+tasks: [A01, A02, A02-noise, A03, H01, H02, coding01, coding02, coding03, long01]
+agents:
+  - {name: partial, kind: partial}
+  - {name: reference, kind: reference}
+  - {name: empty, kind: noop}
+repetitions: 3
+jobs: 3
+seed: 235
+verifier: trusted

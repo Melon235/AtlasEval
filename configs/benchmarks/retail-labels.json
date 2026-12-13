@@ -1,0 +1,7 @@
+{
+  "manifest_sha256": "b016e1ebcc442b70007918c1b2ef8f3b076995603c7c71f860880d6595504d4a",
+  "tasks": {
+    "case-00001": {"difficulty": "easy", "capability": "lookup"},
+    "case-00002": {"difficulty": "hard", "capability": "returns"}
+  }
+}

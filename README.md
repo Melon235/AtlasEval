@@ -2,9 +2,27 @@
 
 AtlasEval 是面向完整 Agent 的评测框架。提供任务、工作区和受控服务，记录 Agent 的模型调用、工具操作与委派，独立验证最终产物和可观测副作用。可以比较多个 Agent，也可以对同一个 Agent 的版本、并发度和重试策略做回归测试。
 
-**0.11.0** 支持 AtlasRuntime、Qwen Code、Kimi Code、外部命令、HTTP 服务和 Python 插件。Harbor 负责部分 Agent 的执行环境，AtlasEval 负责实验设计、证据、判分和统计。
+**0.12.0** 支持 AtlasRuntime、Qwen Code、Kimi Code、外部命令、HTTP 服务和 Python 插件。Harbor 负责部分 Agent 的执行环境，AtlasEval 负责实验设计、证据、判分和统计。
 
-[使用指南](docs/guide.md) · [外部任务调度](docs/dispatch.md) · [外部题库与成绩核验](docs/benchmarks.md) · [能力画像与评测知识](docs/knowledge.md) · [执行轨迹与故障重放](docs/trace.md) · [配对实验](docs/study.md) · [LLM 评审与下游复用](docs/rsi.md) · [设计草案](docs/design.md) · [框架调研与源码索引](docs/research.md) · [实验协议](docs/protocol.md) · [接入与扩展](docs/integration.md) · [第三方来源](THIRD_PARTY.md)
+[使用指南](docs/guide.md) · [统计、回归与盲评校准](docs/reliability.md) · [外部任务调度](docs/dispatch.md) · [外部题库与成绩核验](docs/benchmarks.md) · [能力画像与评测知识](docs/knowledge.md) · [执行轨迹与故障重放](docs/trace.md) · [配对实验](docs/study.md) · [LLM 评审与下游复用](docs/rsi.md) · [设计草案](docs/design.md) · [框架调研与源码索引](docs/research.md) · [实验协议](docs/protocol.md) · [接入与扩展](docs/integration.md) · [第三方来源](THIRD_PARTY.md)
+
+## 判断一次改动是否可靠
+
+`reliability` 从封存实验、外部调度记录或原生结果重建配对比较。它按问题统计，显示跨轮波动、分层覆盖率、回归题、95% 区间和经多重比较校正的符号检验。`evaluate` 首页已包含这份报告。`judge` 可以单独校准盲评模型对独立判分的预测，原判保持不变。
+
+用 Python 3.12 和 uv 在仓库根目录运行离线对照。下列示例只使用内置校准组，90 次执行覆盖 9 个问题。
+
+```bash
+uv sync --locked
+AE=.venv/bin/atlaseval
+OUT=$(mktemp -d)
+"$AE" run configs/statistics.yaml --out "$OUT"
+RUN=$(echo "$OUT"/statistics-*)
+"$AE" reliability "$RUN" --out "$OUT/comparison"
+"$AE" reliability "$RUN" --verify "$OUT/comparison"
+```
+
+打开 `$OUT/comparison/report.html` 查看结果。[使用指南](docs/reliability.md)提供跨版本检测、外部题库、CI 返回码及盲评校准示例。
 
 ## 调度外部任务
 

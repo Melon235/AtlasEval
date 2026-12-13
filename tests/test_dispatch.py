@@ -132,6 +132,57 @@ def test_pinned_checkout_and_pending_patch(tmp_path, swe, monkeypatch):
         trial = parse(line)
         assert read_json(out / "records" / (trial["id"] + ".json"))["agent"] == trial["agent"]
     assert verify_run(data, cfg, out, result["seal_sha256"]) == result
+    campaign = tmp_path / "campaign.yaml"
+    write_json(campaign, cfg.model_dump(mode="json"))
+    comparison = tmp_path / "comparison"
+    args = [
+        "reliability",
+        out,
+        "--pack",
+        tmp_path / "pack",
+        "--source",
+        source,
+        "--config",
+        campaign,
+    ]
+    runner = CliRunner()
+    cli = runner.invoke(app, list(map(str, [*args, "--out", comparison, "--fail-on-regression"])))
+    assert cli.exit_code == 1, (cli.stderr, cli.exception)
+    p = read_json(comparison / "summary.json")["comparisons"][0]
+    assert p["excluded"] == ["local__demo-1"] and p["overall"]["delta"] is None
+    assert "GOLD" not in (comparison / "report.html").read_text()
+    assert "model_patch" not in (comparison / "trials.jsonl").read_text()
+    judge_args = [
+        "judge",
+        out,
+        "--pack",
+        tmp_path / "pack",
+        "--source",
+        source,
+        "--campaign",
+        campaign,
+    ]
+    blind = tmp_path / "blind"
+    assert runner.invoke(app, list(map(str, [*judge_args, "--out", blind]))).exit_code == 0
+    req = read_json(blind / "request.json")
+    assert all(x not in str(req) for x in ("GOLD", "HIDDEN", "private.txt", "local__demo-1"))
+    assert len(req["items"]) == 1 and "+fixed" in req["items"][0]["files"]["submission.patch"]
+    votes = tmp_path / "votes.json"
+    write_json(
+        votes,
+        dict(
+            evidence_sha256=req["evidence_sha256"],
+            model="fixture",
+            judgments=[dict(id=req["items"][0]["id"], verdict="pass", p_pass=1)],
+        ),
+    )
+    report = tmp_path / "judge-report"
+    res = runner.invoke(app, list(map(str, [*judge_args, "--out", report, "--response", votes])))
+    assert res.exit_code == 0
+    assert read_json(report / "summary.json")["overall"]["unknown"] == 2
+    assert json.loads(res.stdout)["agreement"] is None
+    cli = runner.invoke(app, list(map(str, [*args, "--verify", comparison])))
+    assert cli.exit_code == 0
     with pytest.raises(FileExistsError):
         run(data, source, cfg, out, repos=repos, allow_command=True)
 
@@ -169,8 +220,10 @@ def test_reject_tampering(tmp_path, swe, name):
         "demo.trial.json",
     ],
 )
-def test_grade_swe_native_report(tmp_path, swe, monkeypatch, layout):
+@pytest.mark.parametrize("samples", [1, 3])
+def test_grade_swe_native_report(tmp_path, swe, monkeypatch, layout, samples):
     data, source, repos = swe
+    data = SWEBench().load(source, data.scope.model_copy(update={"samples": samples}), [])
     key = next(iter(data.cases))
     run_ids = []
 
@@ -208,7 +261,22 @@ def test_grade_swe_native_report(tmp_path, swe, monkeypatch, layout):
     )
     out = tmp_path / "run"
     result = run(data, source, cfg, out, repos=repos, allow_command=True)
-    assert result["complete"] and result["scored"] == 2 and len(set(run_ids)) == 2
+    assert result["complete"] and result["scored"] == len(set(run_ids)) == samples * 2
+    if samples > 1:
+        plan = read_json(out / "campaign.json")
+        assert [s["agent"] for s in plan["slots"]] == [
+            "demo",
+            "other",
+            "other",
+            "demo",
+            "demo",
+            "other",
+        ]
+        for name in ("demo", "other"):
+            for i in range(1, samples + 1):
+                patch = parse((out / f"predictions/{name}.sample-{i:03d}.jsonl").read_bytes())
+                assert patch["instance_id"] == key and patch["model_name_or_path"] == name
+        assert verify_run(data, cfg, out, result["seal_sha256"]) == result
     assert read_json(out / "report/scores.json")["agents"]["demo"]["resolved_fraction"] == 1
 
 

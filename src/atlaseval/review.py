@@ -192,7 +192,7 @@ def validate(review: Review, bundle):
     return review
 
 
-def _live(dest, spec, facts):
+def metered_request(dest, spec, facts, *, system=SYSTEM, decoder=Review.model_validate_json):
     cfg = spec.gateway
     if (
         cfg.provider != "openai"
@@ -209,7 +209,7 @@ def _live(dest, spec, facts):
     )
     request = {
         "messages": [
-            {"role": "system", "content": SYSTEM},
+            {"role": "system", "content": system},
             {"role": "user", "content": json.dumps(facts, separators=(",", ":"))},
         ],
         "response_format": {"type": "json_object"},
@@ -240,7 +240,7 @@ def _live(dest, spec, facts):
         answer = json.loads(body)["choices"][0]["message"]["content"]
         if not isinstance(answer, str) or len(answer) > 60000 or os.environ[cfg.key_env] in answer:
             raise ValueError
-        return Review.model_validate_json(answer)
+        return decoder(answer)
     except (IndexError, ValueError, KeyError, TypeError):
         raise ValueError("invalid reviewer response, no candidates published") from None
 
@@ -268,7 +268,7 @@ def run_review(root: Path, *, config=None, live=False, response=None):
         {"evidence_sha256": digest, "system": SYSTEM, "facts": bundle["facts"]},
     )
     if live:
-        review = _live(dest, reviewer, bundle["facts"])
+        review = metered_request(dest, reviewer, bundle["facts"])
     elif response:
         raw = read_json(response)
         if raw.get("evidence_sha256") != digest:

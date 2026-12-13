@@ -114,8 +114,13 @@ def schedule(data: Dataset, config: Campaign):
     lane = config.lane(data)
     slots = []
     for sample in range(data.scope.samples):
+        # Rotate only new repeated SWE campaigns. Existing sealed schedules stay identical.
+        agents = config.agents
+        if data.scope.suite == SWEBench.name:
+            offset = sample % len(agents)
+            agents = agents[offset:] + agents[:offset]
         for case in data.cases.values():
-            for agent in config.agents:
+            for agent in agents:
                 slots.append(
                     dict(
                         id=f"X-{len(slots) + 1:06d}",

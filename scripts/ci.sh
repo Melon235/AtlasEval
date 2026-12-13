@@ -12,6 +12,10 @@ uv run --frozen atlaseval trace "$smoke_root"/portable-*/
 uv run --frozen atlaseval knowledge "$smoke_root"/portable-*/ --anonymous
 uv run --frozen atlaseval verify-knowledge "$smoke_root"/portable-*/ "$smoke_root"/portable-*/knowledge/*/
 uv run --frozen atlaseval dashboard --root "$smoke_root"
+uv run --frozen atlaseval judge "$smoke_root"/portable-*/ --out "$smoke_root/blind"
+uv run --frozen python scripts/mock_blind_judge.py "$smoke_root/blind/request.json" "$smoke_root/votes.json"
+uv run --frozen atlaseval judge "$smoke_root"/portable-*/ --response "$smoke_root/votes.json" --out "$smoke_root/judge"
+uv run --frozen atlaseval judge "$smoke_root"/portable-*/ --verify "$smoke_root/judge"
 bench=configs/benchmarks
 uv run --frozen atlaseval benchmark prepare tau2-bench "$bench/retail" --domain retail \
     --samples 3 --fixture --revision synthetic-1 --out "$smoke_root/pack"
@@ -19,6 +23,9 @@ inputs=("$smoke_root/pack" "$bench/retail" --result "alpha=$bench/results/alpha.
     --result "beta=$bench/results/beta.json")
 uv run --frozen atlaseval benchmark score "${inputs[@]}" --out "$smoke_root/report" --require-complete
 uv run --frozen atlaseval benchmark verify "${inputs[@]}" --report "$smoke_root/report"
+comparison=(--pack "${inputs[0]}" --source "${inputs[1]}" "${inputs[@]:2}" --labels "$bench/retail-labels.json")
+uv run --frozen atlaseval reliability "${comparison[@]}" --out "$smoke_root/stats" --require-complete
+uv run --frozen atlaseval reliability "${comparison[@]}" --verify "$smoke_root/stats"
 uv run --frozen python scripts/prepare_benchmark_demo.py "$smoke_root/demo"
 uv run --frozen atlaseval benchmark prepare swe-bench "$smoke_root/demo/swe.json" \
     --revision demo --fixture --out "$smoke_root/swe-pack"

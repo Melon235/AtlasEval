@@ -45,6 +45,8 @@ TAU=/data/tau2-bench/data/tau2/domains/retail
 
 ### SWE-bench
 
+原生计划、补丁导出和聚合成绩导入每次只接受一轮。多轮实验使用 [benchmark run](dispatch.md) 分轮交付，见[统计核验](reliability.md)。
+
 读取实例 ID、仓库、完整基础提交、问题描述、版本、参考补丁、测试补丁和两组测试。测试名接受数组或 JSON 编码的数组。Agent 只接收题号、仓库、基础提交和问题描述。运行者在对应提交的隔离副本上生成补丁，避免暴露完整的后续 Git 历史。将每题的 diff 保存为 `<instance_id>.patch`，无改动时保留空文件。禁止多余文件和链接。
 
 ```bash

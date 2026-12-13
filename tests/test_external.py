@@ -156,8 +156,13 @@ def test_reject_unsafe_and_incomplete_tasks(tmp_path, swe):
         write_json(tmp_path / "x.json", [{**row, **change}])
         with pytest.raises(ValueError):
             adapter("swe-bench").load(tmp_path / "x.json", scope("swe-bench"), [])
-    with pytest.raises(ValueError):
-        adapter("swe-bench").load(path, scope("swe-bench", 2), [])
+    repeated = adapter("swe-bench").load(path, scope("swe-bench", 2), [])
+    with pytest.raises(ValueError, match="one prediction"):
+        plan(repeated, path, Options("test", "agent"))
+    with pytest.raises(ValueError, match="one prediction"):
+        analyze(repeated, [f"agent={path}"])
+    with pytest.raises(ValueError, match="one prediction"):
+        predictions(repeated, tmp_path, "agent", tmp_path / "out")
     with pytest.raises(ValueError, match="duplicate"):
         parse('{"reward":1,"reward":0}')
 

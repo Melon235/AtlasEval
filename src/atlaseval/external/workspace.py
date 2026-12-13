@@ -163,7 +163,8 @@ def grade_patch(data: Dataset, source: Path, prediction: dict, root: Path, timeo
     files = [p for p in reports if p.is_file()]
     if code or len(files) != 1:
         raise InfrastructureError("SWE-bench verifier unavailable or missing report")
-    native = SWEBench().results(Dataset(data.scope, digest, {key: data.cases[key]}), files[0])
+    scope = data.scope.model_copy(update={"samples": 1})
+    native = SWEBench().results(Dataset(scope, digest, {key: data.cases[key]}), files[0])
     if len(native.observations) != 1:
         raise InfrastructureError("missing SWE-bench instance")
     return native.observations[0]

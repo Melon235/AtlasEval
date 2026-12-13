@@ -148,6 +148,8 @@ def _attempt(data, source, config, slot, agent, case, repos, ledger, out):
             record["telemetry"] = result.telemetry.model_dump(
                 mode="json", include=SAFE_TELEMETRY, exclude_none=True
             )
+            if result.telemetry.returned_models:
+                record["models_sha256"] = fingerprint(sorted(result.telemetry.returned_models))
             record["usage"] = {k: v for k, v in service.items() if k in METER_FIELDS}
             if trial.simulator is not None:
                 record["simulator"] = {
@@ -223,7 +225,7 @@ def _outputs(data, plan, records):
         name = a["name"]
         group = [r for r in records if r["agent"] == name]
         trials = []
-        patches = []
+        patches = {}
         for row in group:
             score = row["reward"]
             if score is not None:
@@ -236,9 +238,9 @@ def _outputs(data, plan, records):
                 pred = row["prediction"]
                 if pred["instance_id"] != key or pred["model_name_or_path"] != name:
                     raise ValueError("prediction identity mismatch")
-                patches.append(pred)
-        if patches:
-            predictions[name + ".jsonl"] = jsonl(patches)
+                suffix = f".sample-{row['index'] + 1:03d}" if data.scope.samples > 1 else ""
+                patches.setdefault(name + suffix + ".jsonl", []).append(pred)
+        predictions.update({filename: jsonl(lines) for filename, lines in patches.items()})
         runs[name] = Run(trials, fingerprint(group), fingerprint(a), plan["config_sha256"])
         usage[name] = {"agent": _usage(group, "usage"), "simulator": _usage(group, "simulator")}
     report, rows = summarize(data, runs)
@@ -327,6 +329,11 @@ def run(
 
 
 def verify_run(data, config, out, expected=None):
+    return verified_records(data, config, out, expected)[0]
+
+
+def verified_records(data, config, out, expected=None):
+    """Return checked in-memory records to avoid reopening mutable paths after verification."""
     directory(out)
     if {p.name for p in out.iterdir()} != {
         "campaign.json",
@@ -369,4 +376,4 @@ def verify_run(data, config, out, expected=None):
         "accounting": plan["accounting"],
         "seal_sha256": digest,
         "report": str(out / "report/report.html"),
-    }
+    }, records

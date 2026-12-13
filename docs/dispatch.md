@@ -64,6 +64,8 @@ SOURCE=configs/benchmarks/terminal-bench
 
 ### SWE-bench
 
+0.12 支持在 `benchmark prepare swe-bench` 中指定 `--samples 3`。调度器每轮轮换起始 Agent，启动顺序仍受并发影响。每个试次独立判分，多轮时按 `predictions/<Agent>.sample-001.jsonl` 等文件分开交付。多轮解决率按题目与轮次计数，重复不能增加独立问题数。原生聚合报告和单次导入仍要求单轮选题包。用 [reliability](reliability.md) 核对多轮结果，`judge` 可以基于题面和预测补丁做盲评校准。
+
 `--repo-root` 下按 `owner/repo` 放置包含题目对应基础提交的本地 Git 仓库。程序只读取 Git 对象，不拉取或切换分支。每个试次仅获得该提交的文件和公开问题。基础提交需要普通文件，无子模块或链接，最多 20,000 个文件和 128 MiB，AtlasRuntime 本身还可能限制工作区大小或文件类型。命令适配器采用原有的小型文本工作区协议。单份补丁上限 8 MiB。
 
 ```bash
@@ -72,7 +74,7 @@ SOURCE=configs/benchmarks/terminal-bench
 ```
 
 - `grade_swe: true` 在提交后启动原生 Python harness，每个任务单独生成运行编号，保留上游解决或失败分类。真实问题需要事先准备对应环境镜像和 Docker。空补丁也交给原生程序确认。
-- 默认只交付补丁，状态为 `pending_verifier`。非成功试次不会补造空补丁。可以随后将 `predictions/<Agent>.jsonl` 交给上游，按[外部导入流程](benchmarks.md)读取结果。
+- 默认只交付补丁，状态为 `pending_verifier`。非成功试次不会补造空补丁。单轮时可以随后将 `predictions/<Agent>.jsonl` 交给上游，按[外部导入流程](benchmarks.md)读取结果。
 - `new_files` 可按题号声明 AtlasRuntime 的新增写入路径。PlanDAG 默认允许现有普通文件。声明应依据公开需求，避免从参考补丁反推范围。仅比较内容，已有文件的可执行位不参与差异。Atlas 丢失原文件时拒绝将其猜成删除操作。
 
 ### Terminal-Bench
