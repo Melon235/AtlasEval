@@ -1,0 +1,48 @@
+# One-use, internal-only network. Never mount the signing key into the client.
+x-common: &common
+  image: ${ATLAS_MCP_IMAGE:?set ATLAS_MCP_IMAGE}
+  user: "${ATLAS_MCP_UID:-1000}:${ATLAS_MCP_GID:-1000}"
+  pull_policy: never
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  pids_limit: 160
+  tmpfs:
+    - /tmp:rw,noexec,nosuid,nodev,size=192m,mode=1777
+  init: true
+  environment:
+    PYTHONUNBUFFERED: "1"
+    PYTHONDONTWRITEBYTECODE: "1"
+    GIT_ALLOW_PROTOCOL: file
+    GIT_CONFIG_NOSYSTEM: "1"
+
+services:
+  fixture:
+    <<: *common
+    command: ["serve", "/keys", "--state", "/state", "--restart-once"]
+    networks:
+      lab:
+        ipv4_address: 172.29.244.10
+        aliases: [fixture.atlas.test]
+    volumes:
+      - "${ATLAS_MCP_CASE:?}/service:/keys:ro"
+      - "${ATLAS_MCP_CASE:?}/state:/state:rw"
+      - "${ATLAS_EVAL_SRC:?}:/eval:ro"
+  agent:
+    <<: *common
+    command: ["run", "/keys", "--out", "/results/acceptance"]
+    networks:
+      lab:
+        ipv4_address: 172.29.244.11
+    volumes:
+      - "${ATLAS_MCP_CASE:?}/client:/keys:ro"
+      - "${ATLAS_MCP_CASE:?}/results:/results:rw"
+      - "${ATLAS_EVAL_SRC:?}:/eval:ro"
+      - "${ATLAS_RUNTIME_SRC:?}:/runtime:ro"
+
+networks:
+  lab:
+    internal: true
+    ipam:
+      config:
+        - subnet: 172.29.244.0/24

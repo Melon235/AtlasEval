@@ -13,6 +13,7 @@ from .adapters.atlas import project
 from .config import load
 from .engine import execute, plan, regrade
 from .external.cli import commands as benchmark_commands
+from .mcp_bench.cli import commands as mcp_commands
 from .metrics import context_summary
 from .reliability.cli import register as reliability_commands
 from .report import render
@@ -38,6 +39,7 @@ def errors():
 
 
 app.add_typer(benchmark_commands(errors), name="benchmark")
+app.add_typer(mcp_commands(), name="mcp")
 reliability_commands(app, errors)
 
 

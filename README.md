@@ -6,6 +6,17 @@ AtlasEval 是面向完整 Agent 的评测框架。提供任务、工作区和受
 
 [使用指南](docs/guide.md) · [统计、回归与盲评校准](docs/reliability.md) · [外部任务调度](docs/dispatch.md) · [外部题库与成绩核验](docs/benchmarks.md) · [能力画像与评测知识](docs/knowledge.md) · [执行轨迹与故障重放](docs/trace.md) · [配对实验](docs/study.md) · [LLM 评审与下游复用](docs/rsi.md) · [设计草案](docs/design.md) · [框架调研与源码索引](docs/research.md) · [实验协议](docs/protocol.md) · [接入与扩展](docs/integration.md) · [第三方来源](THIRD_PARTY.md)
 
+## 验证远程 MCP
+
+[远程 MCP 验收](docs/mcp-acceptance.md)覆盖 HTTPS 握手、工具调用、审批、并发与断线、Main 和 PlanDAG 的上下文交付，以及服务端签名回执复核。独立命令 `atlaseval mcp reference` 只向 Microsoft Learn 发送一条固定的公开查询。故障和写入测试仅对隔离的专用服务运行。
+
+两个仓库完成依赖安装并准备好本地 Python 3.12 镜像后，在 Linux 上运行以下命令进行三轮离线验收。模拟模型的报告带有 `live_verified: false`。
+
+```sh
+../AtlasRuntime/.venv/bin/python scripts/mcp/run_lab.py ../AtlasRuntime ./mcp-results --simulate-provider --repeat 3
+uv run --locked --extra mcp-verify atlaseval mcp aggregate ./mcp-results
+```
+
 ## 中断后如何继续
 
 `atlaseval resume "$RUN"` 只读查看已封存实验的缺项和预算状态。加上 `--execute` 后只补未执行项，显式选择 `--retry-interrupted` 才会纳入已中断试次。已经判定的通过和失败均保留。新实验可用 `run --isolate-usage` 在预算内隔离缺失用量的请求。详见[中断隔离、检查点、续测与核账](docs/recovery.md)。

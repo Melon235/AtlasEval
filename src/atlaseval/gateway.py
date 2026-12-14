@@ -291,6 +291,22 @@ class Meter:
             self.ledger.held += upper
             return estimated + cap, upper, fault, self.counts["model"]
 
+    def finish(self):
+        """Close admission before computing any end-of-run receipt."""
+        with self.ledger.lock:
+            self.closed = True
+            self.history.turns.clear()
+            if self.pending:
+                self.uncertain = self.ledger.uncertain = True
+                self.ledger.hard_stop = True
+            self.ledger.settled.notify_all()
+
+    def offline_completion(self, body, ordinal):
+        """Local fixtures may specialize only this step of the metered provider contract."""
+        if self.agent.mode == "planned_dag" and ordinal == 1:
+            return mock_completion(body, planner=True)
+        return mock_completion(body)
+
     def chat(self, body):
         started = time.monotonic()
         thinking = self.cfg.thinking == "enabled"
@@ -315,11 +331,7 @@ class Meter:
                 code, error = fault_reply(fault)
                 return code, error
             if self.cfg.provider == "offline":
-                code, payload = (
-                    mock_completion(body, planner=True)
-                    if self.agent.mode == "planned_dag" and ordinal == 1
-                    else mock_completion(body)
-                )
+                code, payload = self.offline_completion(body, ordinal)
                 if self.agent.kind == "lab" and not body.get("stream"):
                     reply = json.loads(payload)
                     reply["choices"][0]["message"]["content"] = (
@@ -537,7 +549,7 @@ def docker_host(config):
 
 
 @contextmanager
-def serve(meter):
+def serve(meter, *, unix_socket=None, final_receipt=None):
     """Short-lived credential per trial. Buffer SSE to settle usage before returning."""
 
     class Handler(BaseHTTPRequestHandler):
@@ -560,7 +572,10 @@ def serve(meter):
                 if self.path in {"/chat/completions", "/v1/chat/completions"}:
                     stream = data.get("stream")
                     code, response = meter.chat(data)
-                elif self.path in {"/tools", "/v1/tools"}:
+                elif unix_socket is not None and self.path == "/finish" and final_receipt:
+                    meter.finish()
+                    code, response = 200, final_receipt(meter)
+                elif unix_socket is None and self.path in {"/tools", "/v1/tools"}:
                     code, response = meter.tool(data)
                 else:
                     code, response = 404, {}
@@ -577,19 +592,21 @@ def serve(meter):
             self.wfile.write(raw)
 
     host = docker_host(meter.cfg) if meter.agent.backend == "harbor" else "127.0.0.1"
-    with ThreadingHTTPServer((meter.cfg.bind, 0), Handler) as server:
+    if unix_socket is None:
+        listener = ThreadingHTTPServer((meter.cfg.bind, 0), Handler)
+        meter.url = f"http://{host}:{listener.server_port}/v1"
+    else:
+        from socketserver import ThreadingUnixStreamServer
+
+        listener = ThreadingUnixStreamServer(str(unix_socket), Handler)
+        # The client supplies an AF_UNIX transport. No TCP port is opened.
+        meter.url = "http://localhost/v1"
+    with listener as server:
         worker = threading.Thread(target=server.serve_forever, args=(0.04,), daemon=True)
         worker.start()
-        meter.url = f"http://{host}:{server.server_port}/v1"
         try:
             yield meter
         finally:
-            with meter.ledger.lock:
-                meter.closed = True
-                meter.history.turns.clear()
-                if meter.pending:
-                    meter.uncertain = meter.ledger.uncertain = True
-                    meter.ledger.hard_stop = True
-                meter.ledger.settled.notify_all()
+            meter.finish()
             server.shutdown()
             worker.join()
