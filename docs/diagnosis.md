@@ -32,6 +32,10 @@ uv run atlaseval diagnose "$RUN" --regrade "$REV" --out ./diagnostics
 
 #### 回合与预算
 
+在支持读取节点策略的 Runtime 实验版本中，`planned_dag` 的 `options.fixed_graph` 可取 `read_write`（读取、写入、汇总）或 `read_write_review`（读取、写入、复核、汇总）。两者都调用 Static Coding，跳过模型规划。目标来自任务公开要求，可写路径沿用原授权，读取节点以 JSON 传递 `findings` 和 `evidence`，交付上限为 8,192 个 UTF-8 字节。使用 `fixed_graph_sha256` 比较同一输入的提案、节点权限和依赖。运行 ID、提示和弹性预算设置不参与此摘要。原计划摘要仍独立记录。
+
+两个布尔选项 `graph_reader_brief` 与 `graph_reader_elastic` 默认关闭。核对干预时，先查看读取节点的 `reader_brief`、`reader_preferred_tokens` 和 `reader_headroom`。对已结算请求使用 `completion_reserves` 确认预留上限，并与模型请求的 `effective_max_tokens` 核对。网关可能进一步收紧上限。不要将上限当作实际用量或将固定图试次当作规划能力评测。
+
 支持节点轮次记录的 AtlasRuntime 会在诊断和轨迹的节点事件中提供 `worker_execution`。旧版本未记录的字段保持缺失。该记录仅辅助定位，不改变原判。
 
 - `turns_used / max_turns` 表示已进入的 AnyCode 回合数与冻结上限。`request_attempts` 包含未获准发出的请求和同一轮内的传输回退。两者都不能直接代表计费次数。

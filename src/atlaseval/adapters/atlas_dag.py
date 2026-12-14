@@ -2,6 +2,7 @@
 
 import asyncio
 import hashlib
+import json
 import os
 import re
 import shutil
@@ -114,6 +115,111 @@ def export_seal(workspace, target, seal, writes):
         dest.write_bytes(raw)
 
 
+def fixed_candidate(template, prompt, files, writes):
+    """Host-defined paths for controlled handoff comparisons, without a planner."""
+    from atlasos.planning import (
+        ContextBindingSpec,
+        ContextContract,
+        ExecutionEdgeSpec,
+        PlanNodeSpec,
+        RawPlanCandidate,
+        WorkspaceIntentSpec,
+    )
+
+    if template not in ("read_write", "read_write_review") or not writes:
+        raise ValueError("invalid fixed coding graph")
+    goal = prompt.strip()
+    paths = tuple(sorted(files))
+    targets = tuple(sorted(writes))
+    if not set(targets) <= set(paths):
+        raise ValueError("ungranted fixed graph write")
+    available = json.dumps(paths, ensure_ascii=False)
+    sequence = [
+        (
+            "read",
+            f"Inspect the relevant files {available}. Identify the task requirements "
+            "and what should change. Deliver findings and evidence to the implementing worker.",
+        ),
+        (
+            "write",
+            f"Implement the task in the workspace. Readable files: {available}. "
+            f"Allowed write targets: {json.dumps(targets)}. Report the changes actually made.",
+        ),
+    ]
+    if template == "read_write_review":
+        sequence.append(
+            (
+                "review",
+                f"Inspect the resulting files {available} against the task. "
+                "Report findings and evidence of any discrepancies or verified behavior.",
+            )
+        )
+    sequence.append(
+        ("final", "Summarize the result and any remaining limitations using the handoff.")
+    )
+    nodes, edges, bindings = [], [], []
+    for i, (key, objective) in enumerate(sequence):
+        writer = key == "write"
+        nodes.append(
+            PlanNodeSpec(
+                node_id=key,
+                title=key.title(),
+                objective=f"Task: {goal}\n{objective}",
+                profile_alias="coding_worker" if writer else "research_worker",
+                workspace_intent=WorkspaceIntentSpec(
+                    mode="write_paths" if writer else "read_only",
+                    paths=targets if writer else (),
+                    read_paths=paths if key != "final" else (),
+                ),
+            )
+        )
+        if i:
+            source = sequence[i - 1][0]
+            reader = source in ("read", "review")
+            edges.append(ExecutionEdgeSpec(source_node=source, target_node=key))
+            bindings.append(
+                ContextBindingSpec(
+                    producer_node=source,
+                    consumer_node=key,
+                    source_kind="task_output",
+                    input_slot="handoff",
+                    expected_type="json" if reader else "markdown",
+                    contract=ContextContract(
+                        required_fields=("findings", "evidence"), max_bytes=8192
+                    )
+                    if reader
+                    else None,
+                )
+            )
+    return RawPlanCandidate(
+        nodes=tuple(nodes),
+        execution_edges=tuple(edges),
+        context_bindings=tuple(bindings),
+        final_node="final",
+    )
+
+
+def fixed_identity(candidate, plan):
+    # Digest the controlled inputs and actual grants, excluding trial IDs and treatments.
+    grants = [
+        (
+            n.node_id,
+            n.profile_alias,
+            n.granted_capabilities,
+            n.allowed_tools,
+            n.read_paths,
+            n.write_paths,
+            n.wave_level,
+            n.max_turns,
+        )
+        for n in plan.nodes
+    ]
+    raw = json.dumps(
+        [candidate.model_dump(mode="json"), grants], sort_keys=True, separators=(",", ":")
+    )
+    return hashlib.sha256(raw.encode()).hexdigest()
+
+
 async def run_graph(payload, address, check):
     from anycode.types import TextBlock
     from atlasos.app.goal_sandbox import GoalSandboxOptions
@@ -156,6 +262,12 @@ async def run_graph(payload, address, check):
     repairs = payload.get("planner_repairs", 0)
     hint = payload.get("read_only_hint", False)
     writer_hint = payload.get("writer_read_hint", False)
+    fixed = payload.get("fixed_graph")
+    reader = {
+        key: payload[key]
+        for key in ("graph_reader_brief", "graph_reader_elastic")
+        if key in payload
+    }
     # Omit overrides on older pinned hosts. Explicit unsupported settings
     # must fail validation instead of silently evaluating a different policy.
     scheduler = {
@@ -179,6 +291,7 @@ async def run_graph(payload, address, check):
         run_dir=root / "graph",
         config=AtlasConfig(
             **({"scheduler": scheduler} if scheduler else {}),
+            **({"context": reader} if reader else {}),
             provider=ProviderConfig(model=model),
             sandbox=SandboxConfig(
                 enabled=True, provider="opensandbox", endpoint=host, protocol=protocol, image=image
@@ -278,19 +391,28 @@ async def run_graph(payload, address, check):
                 meta.update(first_plan_error=issue, first_plan_error_fields=self.schema_fields)
             return reply
 
-    planner = DiagnosticPlanner.from_env(
-        env=os.environ, model=model, max_retries=0, require_reported_usage=True
+    planner = (
+        None
+        if fixed
+        else DiagnosticPlanner.from_env(
+            env=os.environ, model=model, max_retries=0, require_reported_usage=True
+        )
     )
+    if fixed:
+        candidate = fixed_candidate(fixed, payload["prompt"], names, writes)
+        plan = graph.prepare_static(candidate, model=model)
+        meta.update(fixed_graph=fixed, fixed_graph_sha256=fixed_identity(candidate, plan))
     if check:
         return {"status": "READY", "blocking_failures": []}
     result = {"mode": "planned_dag", "model": model, "graph": meta, "status": "FAILED"}
     try:
         async with asyncio.timeout(max(1, payload["timeout"] - 10)):
-            plan = await graph.prepare_planned(
-                planner_adapter=planner,
-                model=model,
-                planner_config=PlannerConfig(model=model, max_tokens=8192, max_repairs=repairs),
-            )
+            if not fixed:
+                plan = await graph.prepare_planned(
+                    planner_adapter=planner,
+                    model=model,
+                    planner_config=PlannerConfig(model=model, max_tokens=8192, max_repairs=repairs),
+                )
             meta.update(
                 plan_digest=plan.plan_digest,
                 planned_nodes=len(plan.nodes),
@@ -319,13 +441,13 @@ async def run_graph(payload, address, check):
         report = getattr(error, "report", None)
         if report is not None:
             meta["plan_error_fields"] = safe_fields(d.field_path for d in report.diagnostics)
-        elif error.reason_code == "SCHEMA_INVALID":
+        elif error.reason_code == "SCHEMA_INVALID" and planner is not None:
             meta["plan_error_fields"] = planner.schema_fields
         return {**result, "failure": str(error.reason_code)}
     evidence = outcome.sandbox
     execution = outcome.execution
     if (
-        outcome.mode != "planned"
+        outcome.mode != ("static" if fixed else "planned")
         or execution.run_id != run_id
         or execution.plan_digest != plan.plan_digest
         or evidence["plan_digest"] != plan.plan_digest

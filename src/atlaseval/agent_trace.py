@@ -65,6 +65,7 @@ def _operations(events, spans, agent, rules):
             received=s.received,
             cached=s.cached,
             reasoning_tokens=s.reasoning_tokens,
+            effective_max_tokens=s.effective_max_tokens if source == "gateway" else None,
             http_status=s.http_status if source == "gateway" else None,
         )
         if s.parent and s.parent != events[0]["trial"] and not parent:

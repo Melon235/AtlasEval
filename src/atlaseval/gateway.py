@@ -375,6 +375,7 @@ class Meter:
                 self.held -= upper
                 self.ledger.held -= upper
                 fields = {"estimated_input": reserve - body["max_tokens"], **extra}
+                fields["effective_max_tokens"] = body["max_tokens"]
                 fields["http_status"] = code
                 if value is not None:
                     sent, received, cached = value

@@ -173,6 +173,18 @@ class Agent(Record):
                 repairs = self.options.get("planner_repairs", 0)
                 hint = self.options.get("read_only_hint", False)
                 turns = self.options.get("graph_coding_max_turns", 12)
+                if "fixed_graph" in self.options and (
+                    self.options["fixed_graph"] not in ("read_write", "read_write_review")
+                    or repairs
+                    or hint
+                    or self.options.get("writer_read_hint", False)
+                ):
+                    raise ValueError(
+                        "fixed_graph requires read_write or read_write_review and no planner controls"
+                    )
+                for option in ("graph_reader_brief", "graph_reader_elastic"):
+                    if type(self.options.get(option, False)) is not bool:
+                        raise ValueError(f"{option} must be boolean")
                 if (
                     set(self.options)
                     - {
@@ -181,6 +193,9 @@ class Agent(Record):
                         "writer_read_hint",
                         "graph_coding_max_turns",
                         "graph_turn_closeout",
+                        "fixed_graph",
+                        "graph_reader_brief",
+                        "graph_reader_elastic",
                     }
                     or type(repairs) is not int
                     or repairs not in (0, 1)
@@ -289,6 +304,8 @@ class PairedStudy(Record):
                 "writer_read_hint": False,
                 "graph_coding_max_turns": 12,
                 "graph_turn_closeout": True,
+                "graph_reader_brief": False,
+                "graph_reader_elastic": False,
             }
         elif base.mode == "main_dynamic":
             defaults = {"workers": 2}
@@ -475,6 +492,8 @@ class Telemetry(Record):
     sandbox_host_separation: bool | None = None
     sandbox_destroyed: bool | None = None
     plan_digest: str | None = None
+    fixed_graph: Literal["read_write", "read_write_review"] | None = None
+    fixed_graph_sha256: str | None = Field(None, pattern="^[a-f0-9]{64}$")
     planner_attempts: int | None = Field(None, ge=0, le=2)
     planner_hint_sent: bool | None = None
     writer_read_hint_sent: bool | None = None
@@ -571,6 +590,11 @@ class WorkerExecution(Record):
     phase: Literal["normal", "remind", "finish_tools", "text_only"]
     closeout_issue: Literal["work_pending", "tool_blocked", "incomplete"] | None = None
     admission_rejection: AdmissionRejection | None = None
+    # Only reported requests are included. Rejections have their own record.
+    completion_reserves: list[TokenCount] | None = None
+    reader_brief: bool | None = Field(default=None, strict=True)
+    reader_preferred_tokens: TokenCount | None = None
+    reader_headroom: TokenCount | None = None
 
 
 class Span(Record):
@@ -627,6 +651,7 @@ class Span(Record):
     received: int | None = Field(None, ge=0)
     cached: int | None = Field(None, ge=0)
     estimated_input: int | None = Field(None, ge=0)
+    effective_max_tokens: int | None = Field(None, ge=1, strict=True)
     remaining_tokens: int | None = Field(None, ge=0)
     reasoning_tokens: int | None = Field(None, ge=0)
     reasoning_observed: bool | None = None

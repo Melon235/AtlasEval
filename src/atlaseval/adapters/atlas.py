@@ -200,6 +200,12 @@ def graph_response(req: Request, root: Path, data: dict) -> Response:
     if data.get("mode") != "planned_dag" or data.get("model") != req.model:
         raise InfrastructureError("Atlas graph identity mismatch")
     meta = data["graph"]
+    agent = getattr(req, "agent", None)
+    fixed = agent.options.get("fixed_graph") if agent is not None else None
+    if meta.get("fixed_graph") != fixed or (
+        fixed and (not meta.get("fixed_graph_sha256") or meta.get("planner_attempts") != 0)
+    ):
+        raise InfrastructureError("Atlas fixed graph identity mismatch")
     info = project({"model": req.model, "sandbox": data.get("sandbox")})
     tools = data.get("tools")
     info = Telemetry.model_validate(

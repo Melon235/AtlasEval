@@ -236,6 +236,26 @@ def _worker_execution(node, record, row):
         stop_reason=stop,
     )
     last = requests[-1] if requests else {}
+    reported = [r for r in requests if r.get("settlement") == "reported"]
+    caps = [r.get("max_tokens") for r in reported]
+    if caps and all(type(v) is int and 1 <= v <= 65536 for v in caps):
+        result["completion_reserves"] = caps
+    policy = getattr(node, "reader_delivery", None)
+    if policy is not None and not node.write_paths and node.read_paths:
+        data = row.get("reader_delivery")
+        brief = getattr(policy, "brief", None)
+        preferred = getattr(policy, "preferred_tokens", None)
+        headroom = getattr(policy, "downstream_headroom", None)
+        if (
+            type(brief) is bool
+            and (preferred is None or type(preferred) is int and preferred == 6144)
+            and type(headroom) is int
+            and 0 <= headroom <= 65536
+            and data == dict(brief=brief, preferred_tokens=preferred, downstream_headroom=headroom)
+        ):
+            result.update(
+                reader_brief=brief, reader_preferred_tokens=preferred, reader_headroom=headroom
+            )
     provider = last.get("stop_reason")
     if last.get("settlement") == "reported" and provider in (
         "end_turn",

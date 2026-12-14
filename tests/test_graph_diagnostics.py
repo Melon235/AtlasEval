@@ -221,6 +221,49 @@ def test_native_turn_evidence_separates_provider_and_worker_stops(tmp_path):
     assert info.admission_rejection is None
 
 
+def test_projection_reports_only_settled_reserves_and_agreed_policy(tmp_path):
+    plan, execution, row = _turn_fixture()
+    planned = dict(brief=True, preferred_tokens=6144, downstream_headroom=4096)
+    plan.nodes[1].reader_delivery = NS(**planned)
+    row["reader_delivery"] = planned
+    for req in row["requests"]:
+        req["max_tokens"] = 6144
+    row["requests"][0].update(settlement="written_off", max_tokens=SECRET)
+    worker, _ = _spans(tmp_path, plan, execution, row)
+    assert worker.worker_execution.completion_reserves == [6144] * 7
+    assert worker.worker_execution.reader_brief is True
+    assert worker.worker_execution.reader_preferred_tokens == 6144
+    assert worker.worker_execution.reader_headroom == 4096
+    row["reader_delivery"] = planned | {"brief": False}
+    row["requests"][1]["max_tokens"] = True
+    worker, _ = _spans(tmp_path, plan, execution, row)
+    assert worker.worker_execution.reader_brief is None
+    assert worker.worker_execution.completion_reserves is None
+
+
+def test_fixed_identity_includes_grants_but_not_prompt_treatment():
+    from atlaseval.adapters.atlas_dag import fixed_identity
+
+    candidate = NS(model_dump=lambda **kwargs: {"nodes": ["read", "write"]})
+    node = NS(
+        node_id="read",
+        profile_alias="reader",
+        granted_capabilities=["research"],
+        allowed_tools=["file_read"],
+        read_paths=["input"],
+        write_paths=[],
+        wave_level=0,
+        max_turns=6,
+        system_prompt="baseline",
+    )
+    plan = NS(nodes=[node])
+    control = fixed_identity(candidate, plan)
+    node.system_prompt = "treatment"
+    assert fixed_identity(candidate, plan) == control
+    node.read_paths.append("second")
+    assert fixed_identity(candidate, plan) != control
+
+
 @pytest.mark.parametrize(
     "change",
     [
