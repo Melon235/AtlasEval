@@ -9,6 +9,7 @@ import tempfile
 import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack
 from datetime import UTC, datetime
 from functools import partial
 from importlib.metadata import version
@@ -142,6 +143,15 @@ def new_id() -> str:
     return datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ-") + uuid.uuid4().hex[:8]
 
 
+def engine_digest():
+    return fingerprint(
+        {
+            str(p.relative_to(Path(__file__).parent)): fingerprint(p.read_text())
+            for p in Path(__file__).parent.rglob("*.py")
+        }
+    )
+
+
 def execute(
     exp: Experiment,
     out: Path,
@@ -149,6 +159,8 @@ def execute(
     live: bool = False,
     allow_command: bool = False,
     shard: tuple[int, int] = (1, 1),
+    isolate_usage: bool = False,
+    continuation=None,
 ) -> Path:
     backends = BACKENDS.copy()
     authorize(exp, live, allow_command, backends)
@@ -163,16 +175,77 @@ def execute(
         raise ValueError("shard must be I/N with 1 <= I <= N <= plan size")
     if count > 1 and exp.gateway and exp.gateway.run_cost:
         raise ValueError("a run_cost cap requires one ledger; use --jobs within one run")
+    if isolate_usage and not exp.gateway:
+        raise ValueError("usage isolation requires a gateway and run_cost")
     if exp.gateway and exp.gateway.provider == "openai":
         from .execution import probe_docker
 
         probe_docker(exp)
     trees, identities = sources.prepare(exp, allow_command)
-    ledger = Ledger(exp.gateway) if exp.gateway else None
+    config = exp.gateway
+    if continuation and config:
+        # The immutable matrix retains the original cap. Only the unspent
+        # portion may be reserved for the new attempt.
+        config = config.model_copy(update={"run_cost": continuation.limit})
+    ledger = Ledger(config, isolate_usage=isolate_usage) if config else None
     root = out.resolve() / f"{exp.name}-{new_id()}"
+    root.parent.mkdir(parents=True, exist_ok=True)
+    # A losing reservation or identity check must not publish a second experiment.
+    with ExitStack() as reservations:
+        with tempfile.TemporaryDirectory(dir=root.parent, prefix=".prepare-") as tmp:
+            stage = Path(tmp) / "run"
+            manifest, slots, suite = _prepare(
+                stage, exp, identities, shard, isolate_usage, continuation
+            )
+            digest = fingerprint(manifest)
+            reservation = reservations.enter_context(
+                reserve(
+                    ledger,
+                    root.name,
+                    predecessor=continuation.predecessor if continuation else None,
+                )
+            )
+            if continuation and not reservation:
+                # A single successor for unmetered runs, even with concurrent CLI processes.
+                with (root.parent / f".resume-{fingerprint(continuation.seal)}").open("x") as claim:
+                    claim.write(root.name)
+            write_json(
+                stage / "checkpoint.json",
+                dict(
+                    manifest_sha256=digest,
+                    reservation_id=reservation,
+                    owner=os.getpid(),
+                    host=fingerprint(platform.node()),
+                    limit=config.run_cost if config else None,
+                ),
+            )
+            stage.rename(root)
+        selected = slots[index - 1 :: count]
+        try:
+            _run_slots(root, exp, selected, suite, trees, backends, ledger, digest, continuation)
+        finally:
+            if ledger:
+                with ledger.lock:
+                    write_json(
+                        root / "budget.json",
+                        {
+                            "spent_estimate": ledger.spent,
+                            "budget_account": ledger.config.budget_account,
+                            "reservation_id": reservation,
+                            "currency": ledger.config.currency,
+                            "unsettled": ledger.held,
+                            "isolated_hold": ledger.quarantined if ledger.isolate_usage else 0,
+                            "uncertain": ledger.uncertain,
+                            "limit": ledger.config.run_cost,
+                        },
+                    )
+    seal(root, manifest, selected)
+    return root
+
+
+def _prepare(root, exp, identities, shard, isolate_usage, continuation):
     root.mkdir(parents=True, mode=0o700)
     slots = plan(exp)
-    agents = {a.name: a for a in exp.agents}
     seeds = {t: root / "inputs" / t for t in exp.tasks}
     suite = {t: tasks.prepare(t, seeds[t], exp.cases) for t in exp.tasks}
     if exp.study:
@@ -186,12 +259,7 @@ def execute(
         else None,
         "shard": list(shard),
         "matrix_digest": fingerprint([exp.model_dump(), [t.model_dump() for t in suite.values()]]),
-        "engine_digest": fingerprint(
-            {
-                str(p.relative_to(Path(__file__).parent)): fingerprint(p.read_text())
-                for p in Path(__file__).parent.rglob("*.py")
-            }
-        ),
+        "engine_digest": engine_digest(),
         "atlaseval_version": version("atlaseval"),
         "python_version": platform.python_version(),
         "provider_url_digest": fingerprint(
@@ -208,43 +276,61 @@ def execute(
         "slots": [s.model_dump() for s in slots],
         "verifier_image": grading.IMAGE if exp.verifier == "docker" else None,
     }
+    if isolate_usage:
+        manifest["isolate_usage"] = True
+    if continuation:
+        manifest["recovery"] = continuation.bind(manifest)
+        continuation.reuse(root)
     write_json(root / "manifest.json", manifest)
+    return manifest, slots, suite
+
+
+def _run_slots(root, exp, selected, suite, trees, backends, ledger, digest, continuation):
+    agents = {a.name: a for a in exp.agents}
 
     def run_slot(slot):
-        task, agent, seed = suite[slot.task], agents[slot.agent], seeds[slot.task]
+        task, agent, seed = suite[slot.task], agents[slot.agent], root / "inputs" / slot.task
         dest = root / "trials" / slot.id
-        event(root, "started", slot)
-        receipt = attempt(
-            slot, exp, task, agent, seed, dest, ledger, backends, trees.get(agent.name)
-        )
+        if ledger and ledger.defer_trial():
+            event(root, "deferred", slot)
+            receipt = Receipt(
+                slot=slot,
+                execution=Execution.INFRA,
+                note="previous usage unavailable",
+                input_digest=task.input_digest,
+                duration_ms=0,
+            )
+        else:
+            write_json(dest / "started.json", {"manifest": digest, "slot": slot.id})
+            event(root, "started", slot)
+            receipt = attempt(
+                slot, exp, task, agent, seed, dest, ledger, backends, trees.get(agent.name)
+            )
         write_json(dest / "receipt.json", receipt)
+        write_json(
+            dest / "checkpoint.json",
+            {"manifest": digest, "receipt": fingerprint(receipt.model_dump(mode="json"))},
+        )
         event(root, "executed", slot, status=receipt.execution)
         grade = grading.score(
             task, agent, receipt, seed, dest / "submission", VERIFIERS[exp.verifier]
         )
         write_json(dest / "grade.json", grade)
         persist_analysis(dest, grade, task, exp)
+        write_json(
+            dest / "checkpoint.json",
+            {"manifest": digest, "grade": fingerprint(grade.model_dump(mode="json"))},
+        )
         event(root, "scored", slot, verdict=grade.verdict)
 
-    selected = slots[index - 1 :: count]
-    with reserve(ledger, root.name) as reservation:
-        with ThreadPoolExecutor(max_workers=exp.jobs) as pool:
-            list(pool.map(run_slot, selected))
-    if ledger:
-        write_json(
-            root / "budget.json",
-            {
-                "spent_estimate": ledger.spent,
-                "budget_account": ledger.config.budget_account,
-                "reservation_id": reservation,
-                "currency": ledger.config.currency,
-                "unsettled": ledger.held,
-                "uncertain": ledger.uncertain,
-                "limit": ledger.config.run_cost,
-            },
-        )
-    seal(root, manifest, selected)
-    return root
+    todo = selected
+    if continuation:
+        todo = [s for s in selected if s.id in continuation.selected]
+        for s in selected:
+            if s.id not in continuation.selected:
+                event(root, "reused", s)
+    with ThreadPoolExecutor(max_workers=exp.jobs) as pool:
+        list(pool.map(run_slot, todo))
 
 
 def persist_analysis(dest, grade, task, exp):

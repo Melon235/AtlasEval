@@ -61,11 +61,10 @@ def category(g: Grade) -> str:
     return "behavior" if r.execution == "completed" else r.execution.value
 
 
-def verified_run(root: Path, revision: Path | None = None):
-    """Verify the full matrix, schedule and optionally the regrade identity offline."""
+def validate_matrix(manifest):
+    """Validate the complete schedule, also before importing a stopped checkpoint."""
     from .engine import plan
 
-    manifest = read_json(root / "manifest.json")
     exp = Experiment.model_validate(manifest["experiment"])
     spec = exp.study
     tasks = manifest["tasks"]
@@ -81,6 +80,13 @@ def verified_run(root: Path, revision: Path | None = None):
         raise ValueError("experiment matrix or scheduled slots changed")
     if manifest.get("shard", [1, 1]) != [1, 1]:
         raise ValueError("combine shards before analyzing a run")
+    return exp, slots
+
+
+def verified_run(root: Path, revision: Path | None = None):
+    """Verify the full matrix, schedule and optionally the regrade identity offline."""
+    manifest = read_json(root / "manifest.json")
+    exp, slots = validate_matrix(manifest)
     if manifest.get("schema") == 3 or (root / "seal.json").exists():
         check_seal(root, manifest, slots, allow_missing=True)
     digest = fingerprint(manifest)
@@ -138,6 +144,17 @@ def check_seal(root: Path, manifest: dict, slots: list[Slot], *, allow_missing=F
         raise ValueError("sealed manifest changed")
     if set(lock["grades"]) != {s.id for s in slots}:
         raise ValueError("sealed trial set changed")
+    if link := manifest.get("recovery"):
+        reused = link["reused"]
+        chosen = set(link["selected"])
+        if (
+            not chosen
+            or len(chosen) != len(link["selected"])
+            or chosen.intersection(reused)
+            or chosen.union(reused) != set(lock["grades"])
+            or any(lock["grades"][k] != v for k, v in reused.items())
+        ):
+            raise ValueError("recovery trial provenance mismatch")
     if set(manifest["input_files_sha256"]) != set(manifest["tasks"]):
         raise ValueError("input snapshot set changed")
     try:

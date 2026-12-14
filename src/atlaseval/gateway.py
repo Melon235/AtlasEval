@@ -31,13 +31,33 @@ class NoRedirect(HTTPRedirectHandler):
 class Ledger:
     """Reserve against the entire model window for monetary admission, not a tokenizer heuristic."""
 
-    def __init__(self, config: GatewayConfig):
+    def __init__(self, config: GatewayConfig, *, isolate_usage: bool = False):
+        if isolate_usage and not config.run_cost:
+            raise ValueError("usage isolation needs a run_cost cap")
         self.config = config
         self.estimate = estimator(config.token_estimator)
         self.lock = threading.RLock()
         self.settled = threading.Condition(self.lock)
         self.spent = self.held = 0.0
         self.uncertain = False
+        self.isolate_usage = isolate_usage
+        # This is a subset of held. Unlike in-flight reservations it cannot be
+        # released by another worker finishing or a condition variable waking.
+        self.quarantined = 0.0
+        self.hard_stop = False
+
+    @property
+    def paused(self):
+        return self.hard_stop or (self.uncertain and not (self.isolate_usage and self.quarantined))
+
+    def defer_trial(self):
+        """Do not launch a backend if even its smallest call is blocked by missing usage."""
+        with self.lock:
+            return self.paused or bool(
+                self.quarantined
+                and self.config.run_cost
+                and self.spent + self.quarantined + self.reservation(1) > self.config.run_cost
+            )
 
     def price(self, inputs, outputs, cached=0):
         c = self.config
@@ -225,7 +245,7 @@ class Meter:
                 time_left = self.deadline - time.monotonic()
                 if self.closed or time_left <= 0:
                     self.blocked = "time"
-                elif self.blocked or self.ledger.uncertain:
+                elif self.blocked or self.uncertain or self.ledger.paused:
                     break
                 elif limits.requests and self.counts["model"] >= limits.requests:
                     self.blocked = "requests"
@@ -238,15 +258,21 @@ class Meter:
                     # Release the lock while waiting, then check every limit again.
                     if (
                         wait
-                        and self.ledger.held > 1e-9
-                        and self.ledger.spent + upper <= cfg.run_cost
+                        and self.ledger.held - self.ledger.quarantined > 1e-9
+                        and self.ledger.spent + self.ledger.quarantined + upper <= cfg.run_cost
                     ):
                         queued = queued or time.monotonic()
                         self.ledger.settled.wait(time_left)
                         continue
-                    self.blocked = "run_cost"
+                    self.blocked = (
+                        "usage_unknown"
+                        if self.ledger.quarantined and self.ledger.spent + upper <= cfg.run_cost
+                        else "run_cost"
+                    )
                 break
-            if self.blocked or self.ledger.uncertain:
+            if self.blocked or self.uncertain or self.ledger.paused:
+                if not self.blocked:
+                    self.blocked = "usage_unknown"
                 self.log(
                     "budget",
                     self.blocked or "usage_unknown",
@@ -400,10 +426,12 @@ class Meter:
                         self.blocked = "tokens"
                     if cost > upper:
                         self.ledger.uncertain = self.uncertain = True
+                        self.ledger.hard_stop = True
                 elif billed:
                     self.ledger.held += upper
                     self.held += upper
                     self.ledger.uncertain = self.uncertain = True
+                    self.ledger.quarantined += upper
                 if not fault and code >= 400:
                     self.providers_failed += 1
                 self.ledger.settled.notify_all()
@@ -561,6 +589,7 @@ def serve(meter):
                 meter.history.turns.clear()
                 if meter.pending:
                     meter.uncertain = meter.ledger.uncertain = True
+                    meter.ledger.hard_stop = True
                 meter.ledger.settled.notify_all()
             server.shutdown()
             worker.join()

@@ -1,6 +1,6 @@
 # AtlasEval 使用指南
 
-[快速开始](../README.md) · [安装三方后端](integration.md) · [测量协议](protocol.md)
+[快速开始](../README.md) · [安装三方后端](integration.md) · [测量协议](protocol.md) · [断点续测](recovery.md)
 
 ## 新增任务
 

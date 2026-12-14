@@ -6,6 +6,10 @@ AtlasEval 是面向完整 Agent 的评测框架。提供任务、工作区和受
 
 [使用指南](docs/guide.md) · [统计、回归与盲评校准](docs/reliability.md) · [外部任务调度](docs/dispatch.md) · [外部题库与成绩核验](docs/benchmarks.md) · [能力画像与评测知识](docs/knowledge.md) · [执行轨迹与故障重放](docs/trace.md) · [配对实验](docs/study.md) · [LLM 评审与下游复用](docs/rsi.md) · [设计草案](docs/design.md) · [框架调研与源码索引](docs/research.md) · [实验协议](docs/protocol.md) · [接入与扩展](docs/integration.md) · [第三方来源](THIRD_PARTY.md)
 
+## 中断后如何继续
+
+`atlaseval resume "$RUN"` 只读查看已封存实验的缺项和预算状态。加上 `--execute` 后只补未执行项，显式选择 `--retry-interrupted` 才会纳入已中断试次。已经判定的通过和失败均保留。新实验可用 `run --isolate-usage` 在预算内隔离缺失用量的请求。详见[中断隔离、检查点、续测与核账](docs/recovery.md)。
+
 ## 判断一次改动是否可靠
 
 `reliability` 从封存实验、外部调度记录或原生结果重建配对比较。它按问题统计，显示跨轮波动、分层覆盖率、回归题、95% 区间和经多重比较校正的符号检验。`evaluate` 首页已包含这份报告。`judge` 可以单独校准盲评模型对独立判分的预测，原判保持不变。

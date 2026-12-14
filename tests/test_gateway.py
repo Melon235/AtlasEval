@@ -290,3 +290,25 @@ def test_queued_request_expires_or_stops_when_usage_unknown():
     other = meter(shared)
     assert other.chat(data())[0] == 403 and other.trace[-1].name == "usage_unknown"
     assert other.held == 0 and other.tokens == 0
+
+
+def test_isolation_keeps_failed_meter_closed_and_never_waits_on_a_permanent_hold():
+    shared = Ledger(ledger(run_cost=0.003).config, isolate_usage=True)
+    first = meter(shared)
+    shared.held = shared.quarantined = shared.reservation(20)
+    shared.uncertain = first.uncertain = True
+    assert first.chat(data())[0] == 403
+    assert first.blocked == "usage_unknown"
+    other = meter(shared)
+    assert other.chat(data())[0] == 403
+    assert other.blocked == "usage_unknown"
+    assert shared.held == shared.quarantined and shared.spent == 0
+
+
+def test_isolation_never_ignores_unbounded_or_excess_usage():
+    with pytest.raises(ValueError, match="cap"):
+        Ledger(ledger().config, isolate_usage=True)
+    shared = Ledger(ledger(run_cost=5).config, isolate_usage=True)
+    shared.uncertain = shared.hard_stop = True
+    shared.held = shared.quarantined = shared.reservation(20)
+    assert meter(shared).chat(data())[0] == 403

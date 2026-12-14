@@ -26,9 +26,13 @@ def _units(amount, *, cost=False):
     return int(scaled.to_integral_value(rounding="ROUND_CEILING"))
 
 
+def _directory():
+    return Path(os.getenv("ATLAS_EVAL_BUDGET_DIR") or Path.home() / ".local/share/atlaseval")
+
+
 @contextmanager
 def _transaction():
-    base = Path(os.getenv("ATLAS_EVAL_BUDGET_DIR") or Path.home() / ".local/share/atlaseval")
+    base = _directory()
     base.mkdir(parents=True, exist_ok=True, mode=0o700)
     conn = None
     try:
@@ -98,8 +102,54 @@ def account(name, *, limit=None, currency="CNY", spent=0, provider="openai"):
         )
 
 
+def _previous(db, cfg, key):
+    charge = db.execute(
+        "SELECT * FROM charges WHERE name=? AND id=?", (cfg.budget_account, key)
+    ).fetchone()
+    if not charge:
+        raise ValueError("original reservation not found in this account")
+    if charge["status"] not in ("settled", "reconciled"):
+        raise ValueError("reconcile the original reservation against a verified bill first")
+    if (
+        db.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='continuations'"
+        ).fetchone()
+        and db.execute("SELECT 1 FROM continuations WHERE parent=?", (key,)).fetchone()
+    ):
+        raise ValueError("reservation already resumed; use the latest child")
+    return charge
+
+
+def continuation_charge(cfg, key, limit, uncertain):
+    """Read the immutable settlement, including operator reconciliation, in receipt units."""
+    path = (_directory() / "budgets.sqlite3").resolve()
+    db = None
+    try:
+        db = sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=15)
+        db.row_factory = sqlite3.Row
+        db.execute("BEGIN")
+        charge = _previous(db, cfg, key)
+        if charge["reserved"] != _units(limit):
+            raise ValueError("reservation limit mismatch")
+        if uncertain and charge["status"] != "reconciled":
+            raise ValueError("missing reconciliation for uncertain usage")
+        row, spent, held, pending = _balance(db, cfg.budget_account)
+        if row["currency"] != cfg.currency or row["provider"] != cfg.provider:
+            raise ValueError("shared budget currency or provider mismatch")
+        if any(r["status"] == "uncertain" for r in pending):
+            raise ValueError("account blocked by uncertain usage")
+        if spent + held + charge["reserved"] - charge["spent"] > row["ceiling"]:
+            raise ValueError("insufficient shared budget for the continuation")
+        return charge["spent"]
+    except sqlite3.Error as exc:
+        raise ValueError("cannot read original shared budget account") from exc
+    finally:
+        if db:
+            db.close()
+
+
 @contextmanager
-def reserve(ledger, purpose):
+def reserve(ledger, purpose, *, predecessor=None):
     """Hold a whole run cap before dispatch. A crash leaves its cap outstanding."""
     if not ledger or not ledger.config.budget_account:
         yield None
@@ -115,6 +165,13 @@ def reserve(ledger, purpose):
             raise ValueError("account blocked by uncertain usage")
         if spent + held + cap > row["ceiling"]:
             raise ValueError("insufficient shared budget for the run_cost reservation")
+        if predecessor:
+            previous = _previous(db, cfg, predecessor)
+            if cap > previous["reserved"] - previous["spent"]:
+                raise ValueError("continuation exceeds remaining run budget")
+            db.execute("""CREATE TABLE IF NOT EXISTS continuations(
+                parent TEXT PRIMARY KEY, child TEXT UNIQUE)""")
+            db.execute("INSERT INTO continuations VALUES (?,?)", (predecessor, key))
         db.execute(
             """INSERT INTO charges(id,name,purpose,reserved,owner,status)
             VALUES (?,?,?,?,?,'reserved')""",

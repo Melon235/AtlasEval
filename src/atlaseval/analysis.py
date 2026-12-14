@@ -62,6 +62,11 @@ def aggregate(exp, manifest, grades, summary):
             "limit": exp.gateway.run_cost,
             "simulation": exp.gateway.provider == "offline",
         }
+        # A previous incomplete charge may have been reconciled at campaign level.
+        # Ranking individual agents by final-row cost would hide the earlier attempts.
+        if manifest.get("recovery"):
+            for row in summary["agents"].values():
+                row["estimated_per_success"] = row["cost_per_success"] = None
     summary["curves"] = {}
     for name, points in curves.items():
         points.sort()

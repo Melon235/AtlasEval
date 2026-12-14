@@ -59,7 +59,7 @@ def dispatch(req, backend, ledger):
     rules = atlasbench.intervention(req.task_id) if req.task_faults is None else req.task_faults
     agent = req.agent.model_copy(update={"faults": [*rules, *req.agent.faults]})
     meter = Meter(ledger, agent, req.model, req.timeout)
-    if ledger.uncertain:
+    if ledger.defer_trial():
         return Response(None, Execution.INFRA, note="previous usage unavailable"), {}
     if ledger.config.run_cost and ledger.spent >= ledger.config.run_cost:
         return Response(None, Execution.BUDGET, note="run_cost"), {}
@@ -91,8 +91,14 @@ def dispatch(req, backend, ledger):
     }
     if meter.uncertain:
         result = replace(
-            result, status=Execution.INFRA, note="provider usage missing; campaign stopped"
+            result,
+            status=Execution.INFRA,
+            note="provider usage missing; campaign stopped"
+            if ledger.paused
+            else "provider usage missing; trial isolated",
         )
+    elif meter.blocked == "usage_unknown":
+        result = replace(result, status=Execution.INFRA, note="blocked by unsettled usage")
     elif meter.blocked:
         result = replace(result, status=Execution.BUDGET, note="limit: " + meter.blocked)
     elif meter.providers_failed and not meter.returned:

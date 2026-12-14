@@ -56,7 +56,6 @@ def render(root: Path, output: Path | None = None) -> dict:
     output = output or root
     manifest = read_json(root / "manifest.json")
     exp, grades, summary = calculate(manifest, output)
-    write_json(output / "summary.json", summary)
     k = exp.repetitions
     label = (
         "真实模型试跑 · 配置差异需复核"
@@ -74,6 +73,33 @@ def render(root: Path, output: Path | None = None) -> dict:
         note += f" · {exp.gateway.currency} 已知用量估算 {budget['known_cost']:.6f}"
         if budget["unpriced"]:
             note += f" · {budget['unpriced']} 项费用未知"
+    if manifest.get("isolate_usage"):
+        note += " · 启用用量隔离"
+    if link := manifest.get("recovery"):
+        summary["recovery"] = link
+        note += f" · 第 {link['generation']} 次续测，保留 {len(link['reused'])} 项，补测 {len(link['selected'])} 项"
+        if link["parent_engine_digest"] != manifest["engine_digest"]:
+            note += " · AtlasEval 版本已变化"
+        if exp.gateway:
+            from .budget import _SCALE
+
+            current = read_json(root / "budget.json")
+            prior = link["prior_units"] / _SCALE
+            summary["budget"].update(
+                prior_charges=prior,
+                new_known_cost=current["spent_estimate"],
+                remaining_run_limit=current["limit"],
+                reconciliation_needed=current["uncertain"],
+                cumulative_known_cost=round(prior + current["spent_estimate"], 10),
+            )
+            note += f" · 上述估算仅统计当前矩阵。前期已计 {prior:.6f}，本轮新增已知估算 {current['spent_estimate']:.6f}。跨轮不作单项成本排名。"
+    if (
+        exp.gateway
+        and (root / "budget.json").is_file()
+        and read_json(root / "budget.json").get("uncertain")
+    ):
+        note += " · 模型费用待核对"
+    write_json(output / "summary.json", summary)
     if summary["excluded"]:
         note += " · 排除 " + ", ".join(summary["excluded"])
     title = exp.name

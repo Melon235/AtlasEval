@@ -78,19 +78,24 @@ def reconcile_budget(
 
 
 @app.command("verify")
-def verify_evidence(run_dir: Path, regrade: Path | None = None):
+def verify_evidence(run_dir: Path, regrade: Path | None = None, parent: Path | None = None):
     """Check a sealed experiment and optionally its regrade offline."""
     from .evidence import verify
     from .storage import fingerprint
 
     with errors():
         m, _, grades = verify(run_dir, regrade)
+        if parent:
+            from .recovery import verify_parent
+
+            verify_parent(parent, run_dir)
         typer.echo(
             json.dumps(
                 dict(
                     manifest_sha256=fingerprint(m),
                     verified=len(grades),
                     regrade_verified=regrade is not None,
+                    **({"parent_verified": True} if parent else {}),
                     identities=m["identities"],
                 ),
                 indent=2,
@@ -134,6 +139,11 @@ def run(
     ),
     jobs: int | None = typer.Option(None, min=1, max=32),
     shard: str = "1/1",
+    isolate_usage: bool = typer.Option(
+        False,
+        "--isolate-usage",
+        help="Hold the maximum charge for missing usage and let independent trials use remaining capacity.",
+    ),
 ):
     """Execute a new matrix. Unknown results exit 2. Use --fail-on-failure for CI."""
     with errors():
@@ -142,14 +152,65 @@ def run(
             exp = exp.model_copy(update={"jobs": jobs})
         index, count = map(int, shard.split("/"))
         typer.echo(f"Running {len(plan(exp))} trials · {exp.name}")
-        root = execute(exp, out, live=live, allow_command=allow_command, shard=(index, count))
+        root = execute(
+            exp,
+            out,
+            live=live,
+            allow_command=allow_command,
+            shard=(index, count),
+            isolate_usage=isolate_usage,
+        )
         if count > 1:
             typer.echo(f"Shard {shard}: {root}")
             return
         summary = render(root)
+        if any(r["unknown"] for r in summary["agents"].values()):
+            typer.echo(f"Inspect missing trials: atlaseval resume {root}")
         show(root, summary)
         if fail_on_failure and any(r["failed"] for r in summary["agents"].values()):
             raise typer.Exit(1)
+
+
+@app.command("recover")
+def recover_checkpoint(run_dir: Path, trust_local: bool = typer.Option(False, "--trust-local")):
+    """Seal a stopped local checkpoint. Finish outstanding grades without calling agents."""
+    from .checkpoint import recover
+
+    with errors():
+        result = recover(run_dir, trust_local=trust_local)
+        render(result)
+        typer.echo(f"Checkpoint: {result}")
+
+
+@app.command("resume")
+def continue_run(
+    run_dir: Path,
+    execute_plan: bool = typer.Option(
+        False, "--execute", help="Run the selected slots in a new child directory."
+    ),
+    retry_interrupted: bool = typer.Option(
+        False,
+        "--retry-interrupted",
+        help="Include interrupted infrastructure attempts. Check external effects first.",
+    ),
+    allow_engine_change: bool = typer.Option(
+        False,
+        "--allow-engine-change",
+        help="Acknowledge a changed AtlasEval engine, recorded in provenance.",
+    ),
+    live: bool = typer.Option(False, "--live"),
+    allow_command: bool = typer.Option(False, "--allow-command"),
+):
+    """Preview missing work offline. Execution requires --execute and the original authorizations."""
+    from . import recovery
+
+    with errors():
+        opts = dict(retry_interrupted=retry_interrupted, allow_engine_change=allow_engine_change)
+        if not execute_plan:
+            typer.echo(json.dumps(recovery.inspect(run_dir, **opts).info, indent=2))
+            return
+        child = recovery.resume(run_dir, live=live, allow_command=allow_command, **opts)
+        show(child, render(child))
 
 
 @app.command()
