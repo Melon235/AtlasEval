@@ -55,6 +55,9 @@ def _operations(events, spans, agent, rules):
             node=s.node_index if native else None,
             step=s.step_index if source == "atif" else None,
             code=s.diagnostic_code if native else None,
+            worker_execution=s.worker_execution.model_dump(exclude_none=True)
+            if native and s.kind == "worker" and s.worker_execution
+            else None,
             recovered=s.recovered if native else None,
             time_ms=s.time_ms,
             duration_ms=s.duration_ms,

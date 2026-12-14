@@ -133,6 +133,11 @@ def _events(receipt, graph):
                 node=s.node_index if native else None,
                 code=s.diagnostic_code if native else None,
                 recovered=s.recovered if native else None,
+                **(
+                    {"worker_execution": s.worker_execution.model_dump(exclude_none=True)}
+                    if native and s.kind == "worker" and s.worker_execution
+                    else {}
+                ),
                 source="atlas"
                 if native
                 else ("reported" if s.source == "self-reported" else "trace"),
@@ -165,7 +170,36 @@ def inspect_grade(grade, agent):
     failures = [e for e in tools if e["status"] in {"invalid", "denied", "fault", "error"}]
     unresolved = [e for e in failures if e["node"] in failed_nodes and e["recovered"] is False]
     details = []
-    if code == "GRAPH_TOOL_FAILED":
+    if code == "TASK_EXECUTION_FAILED":
+        reasons = set()
+        for e in events:
+            if (
+                e["kind"] != "worker"
+                or e["code"] != code
+                or e["status"] != "error"
+                or e["node"] is None
+            ):
+                continue
+            worker = e.get("worker_execution", {})
+            if worker.get("closeout_issue"):
+                reasons.add("CLOSEOUT_" + worker["closeout_issue"].upper())
+            elif (
+                worker.get("stop_reason") == "max_turns"
+                and worker["turns_used"] == worker["max_turns"]
+            ):
+                reasons.add("WORKER_MAX_TURNS")
+        details = sorted(reasons)
+    elif code in {"AGENT_BUDGET", "BUDGET_EXHAUSTED"} and r.note == "atlas graph: BUDGET_EXHAUSTED":
+        if any(
+            e["kind"] == "worker"
+            and e["code"] == "BUDGET_EXHAUSTED"
+            and e["status"] == "error"
+            and e["node"] is not None
+            and e.get("worker_execution", {}).get("admission_rejection")
+            for e in events
+        ):
+            details = ["WORKER_BUDGET_REJECTED"]
+    elif code == "GRAPH_TOOL_FAILED":
         details = sorted(
             {
                 e["code"]

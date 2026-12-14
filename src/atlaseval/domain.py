@@ -172,16 +172,27 @@ class Agent(Record):
             if self.mode == "planned_dag":
                 repairs = self.options.get("planner_repairs", 0)
                 hint = self.options.get("read_only_hint", False)
+                turns = self.options.get("graph_coding_max_turns", 12)
                 if (
-                    set(self.options) - {"planner_repairs", "read_only_hint", "writer_read_hint"}
+                    set(self.options)
+                    - {
+                        "planner_repairs",
+                        "read_only_hint",
+                        "writer_read_hint",
+                        "graph_coding_max_turns",
+                        "graph_turn_closeout",
+                    }
                     or type(repairs) is not int
                     or repairs not in (0, 1)
                     or type(hint) is not bool
                     or type(self.options.get("writer_read_hint", False)) is not bool
+                    or type(turns) is not int
+                    or not 4 <= turns <= 20
+                    or type(self.options.get("graph_turn_closeout", True)) is not bool
                 ):
                     raise ValueError(
-                        "planned_dag accepts planner_repairs 0 or 1 and boolean "
-                        "read_only_hint and writer_read_hint"
+                        "planned_dag accepts planner_repairs 0 or 1, graph_coding_max_turns "
+                        "4 to 20 and boolean read_only_hint, writer_read_hint and graph_turn_closeout"
                     )
             else:
                 workers = self.options.get("workers", 2)
@@ -272,7 +283,13 @@ class PairedStudy(Record):
     def factor(base, candidate):
         defaults = {}
         if base.mode == "planned_dag":
-            defaults = {"planner_repairs": 0, "read_only_hint": False, "writer_read_hint": False}
+            defaults = {
+                "planner_repairs": 0,
+                "read_only_hint": False,
+                "writer_read_hint": False,
+                "graph_coding_max_turns": 12,
+                "graph_turn_closeout": True,
+            }
         elif base.mode == "main_dynamic":
             defaults = {"workers": 2}
         elif base.kind == "lab":
@@ -512,6 +529,50 @@ DeliveryCode = Literal[
 ]
 
 
+TokenCount = Annotated[int, Field(ge=0, strict=True)]
+
+
+class AdmissionRejection(Record):
+    used_tokens: TokenCount
+    reserved_tokens: TokenCount
+    written_off_tokens: TokenCount
+    remaining_tokens: TokenCount
+    raw_prompt_estimate: TokenCount
+    scaled_prompt_estimate: TokenCount
+    completion_reserve: TokenCount
+    estimated_tokens: TokenCount
+
+
+class WorkerExecution(Record):
+    max_turns: int = Field(ge=1, le=20, strict=True)
+    turns_used: int = Field(ge=0, le=20, strict=True)
+    request_attempts: int = Field(ge=0, strict=True)
+    stop_reason: (
+        Literal[
+            "success",
+            "max_turns",
+            "budget_exceeded",
+            "context_pressure",
+            "tool_error",
+            "verification_failed",
+            "blocked_dependency",
+            "user_cancelled",
+            "doom_loop",
+            "provider_unavailable",
+            "side_effect_unknown",
+            "unknown",
+        ]
+        | None
+    ) = None
+    provider_stop: (
+        Literal["end_turn", "tool_use", "max_tokens", "content_filter", "unknown"] | None
+    ) = None
+    closeout_enabled: bool = Field(strict=True)
+    phase: Literal["normal", "remind", "finish_tools", "text_only"]
+    closeout_issue: Literal["work_pending", "tool_blocked", "incomplete"] | None = None
+    admission_rejection: AdmissionRejection | None = None
+
+
 class Span(Record):
     kind: Literal["model", "tool", "worker", "write", "context", "budget", "agent", "verifier"]
     name: str = Field(max_length=140)
@@ -519,6 +580,7 @@ class Span(Record):
     parent: str | None = None
     source: str = "adapter"
     node_index: int | None = Field(None, ge=1)
+    worker_execution: WorkerExecution | None = None
     step_index: int | None = Field(None, ge=1)
     diagnostic_code: (
         Literal[

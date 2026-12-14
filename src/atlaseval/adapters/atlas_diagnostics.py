@@ -4,6 +4,30 @@ import re
 from collections import Counter
 
 _TOOLS = {"file_read", "file_write", "file_edit"}
+_WORKER_STOPS = {
+    "success",
+    "max_turns",
+    "budget_exceeded",
+    "context_pressure",
+    "tool_error",
+    "verification_failed",
+    "blocked_dependency",
+    "user_cancelled",
+    "doom_loop",
+    "provider_unavailable",
+    "side_effect_unknown",
+    "unknown",
+}
+_BUDGET_FIELDS = (
+    "used_tokens",
+    "reserved_tokens",
+    "written_off_tokens",
+    "remaining_tokens",
+    "raw_prompt_estimate",
+    "scaled_prompt_estimate",
+    "completion_reserve",
+    "estimated_tokens",
+)
 _DELIVERY_ISSUES = {
     "output_truncated",
     "output_filtered",
@@ -79,12 +103,16 @@ class ObservedWorker:
         self.name = adapter.name
 
     def _observe(self, messages):
-        if not messages or not isinstance(messages[-1].content, (list, tuple)):
-            return
-        for block in getattr(messages[-1], "content", ()) or ():
-            if getattr(block, "type", None) == "tool_result" and block.is_error is True:
-                key = (self._node, block.tool_use_id)
-                self._labels[key] = _label(block.content)
+        # A closeout reminder can follow the most recent tool result. Do not
+        # attribute a result from an earlier assistant turn to this one.
+        for message in reversed(messages or ()):
+            if getattr(message, "role", None) == "assistant":
+                break
+            if isinstance(message.content, (list, tuple)):
+                for block in message.content:
+                    if getattr(block, "type", None) == "tool_result" and block.is_error is True:
+                        key = (self._node, block.tool_use_id)
+                        self._labels[key] = _label(block.content)
 
     async def chat(self, messages, options):
         self._observe(messages)
@@ -153,7 +181,78 @@ def _action(a, gate, label):
     return "error", "TOOL_ERROR"
 
 
-def project(plan, execution, actions, labels, denied):
+def _rejection_numbers(request):
+    values = request.get("admission_rejection")
+    if (
+        request.get("settlement") != "rejected"
+        or request.get("reason_code") != "BUDGET_EXHAUSTED"
+        or not isinstance(values, dict)
+        or any(type(values.get(k)) is not int or values[k] < 0 for k in _BUDGET_FIELDS)
+        or values["estimated_tokens"]
+        != values["scaled_prompt_estimate"] + values["completion_reserve"]
+        or values["estimated_tokens"] <= values["remaining_tokens"]
+    ):
+        return None
+    return {k: values[k] for k in _BUDGET_FIELDS}
+
+
+def _worker_execution(node, record, row):
+    """Keep a bounded projection corroborated by the plan and Host record."""
+    data = row.get("worker_execution") if isinstance(row, dict) else None
+    if not isinstance(data, dict):
+        return None
+    limit, used = data.get("max_turns"), data.get("turns_used")
+    stop, issue = data.get("stop_reason"), data.get("closeout_issue")
+    requests = row.get("requests")
+    if (
+        type(limit) is not int
+        or not 1 <= limit <= 20
+        or limit != getattr(node, "max_turns", None)
+        or type(used) is not int
+        or not 0 <= used <= limit
+        or type(data.get("closeout_enabled")) is not bool
+        or data.get("phase") not in ("normal", "remind", "finish_tools", "text_only")
+        or issue not in (None, "work_pending", "tool_blocked", "incomplete")
+        or (issue and data["phase"] != "text_only")
+        or (stop is not None and (type(stop) is not str or stop not in _WORKER_STOPS))
+        or stop != getattr(record, "worker_stop_reason", None)
+        or (stop == "max_turns" and (used != limit or record.status != "failed"))
+        or row.get("status") != record.status
+        or row.get("reason_code") != record.reason_code
+        or not isinstance(requests, list)
+        or any(
+            not isinstance(r, dict) or type(r.get("turn")) is not int or not 1 <= r["turn"] <= used
+            for r in requests
+        )
+    ):
+        return None
+    result = dict(
+        max_turns=limit,
+        turns_used=used,
+        request_attempts=len(requests),
+        closeout_enabled=data["closeout_enabled"],
+        phase=data["phase"],
+        closeout_issue=issue,
+        stop_reason=stop,
+    )
+    last = requests[-1] if requests else {}
+    provider = last.get("stop_reason")
+    if last.get("settlement") == "reported" and provider in (
+        "end_turn",
+        "tool_use",
+        "max_tokens",
+        "content_filter",
+        "unknown",
+    ):
+        result["provider_stop"] = provider
+    if record.status == "failed" and record.reason_code == "BUDGET_EXHAUSTED":
+        numbers = _rejection_numbers(last)
+        if numbers and last.get("turn") == used:
+            result["admission_rejection"] = numbers
+    return result
+
+
+def project(plan, execution, actions, labels, denied, records=None):
     # The compiler orders nodes canonically, not in execution order.
     ordered = sorted(plan.nodes, key=lambda n: n.wave_level)
     nodes = {n.node_id: i for i, n in enumerate(ordered, 1)}
@@ -171,9 +270,12 @@ def project(plan, execution, actions, labels, denied):
             if record.reason_code in _NODE_CODES
             else ("OK" if status == "ok" else "UNKNOWN")
         )
-        events.append(
-            dict(node=nodes[n.node_id], kind="worker", name=role, status=status, code=code)
-        )
+        event = dict(node=nodes[n.node_id], kind="worker", name=role, status=status, code=code)
+        if isinstance(records, dict):
+            worker = _worker_execution(n, record, records.get(n.node_id))
+            if worker:
+                event["worker_execution"] = worker
+        events.append(event)
     calls = Counter((a["node_id"], a.get("call_id")) for a in actions)
     keys = Counter(map(_gate_key, actions))
     pending = {}
@@ -318,7 +420,7 @@ def capture(root, plan, execution, evidence, labels, injected=None):
         except Exception:
             state = "partial"
     try:
-        events = project(plan, execution, actions, labels, denied)
+        events = project(plan, execution, actions, labels, denied, evidence.get("execution"))
         events.extend(handoff_events(plan, execution, evidence, injected or {}))
     except (KeyError, TypeError, ValueError, AttributeError):
         return [], "unavailable"

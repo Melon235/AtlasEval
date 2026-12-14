@@ -189,6 +189,7 @@ def graph_spans(events):
             status=item["status"],
             node_index=node,
             diagnostic_code=item["code"],
+            worker_execution=item.get("worker_execution") if worker else None,
             recovered=item.get("recovered"),
             fault_effect=item.get("fault_effect"),
             fault_at=item.get("fault_at"),

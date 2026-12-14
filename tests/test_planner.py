@@ -3,7 +3,7 @@ from pathlib import Path
 import pytest
 
 from atlaseval.config import load
-from atlaseval.domain import Agent, Experiment
+from atlaseval.domain import Agent, Experiment, PairedStudy
 from atlaseval.engine import execute, plan
 from atlaseval.storage import read_json
 
@@ -28,6 +28,11 @@ def test_planner_has_balanced_cells_and_one_factor_at_a_time():
         {"planner_repairs": -1},
         {"read_only_hint": "yes"},
         {"read_only_hint": 1},
+        {"graph_coding_max_turns": True},
+        {"graph_coding_max_turns": 3},
+        {"graph_coding_max_turns": 21},
+        {"graph_coding_max_turns": "12"},
+        {"graph_turn_closeout": 1},
         {"workers": 1},
         {"timeout": 99},
     ],
@@ -35,6 +40,22 @@ def test_planner_has_balanced_cells_and_one_factor_at_a_time():
 def test_invalid_options(opts):
     with pytest.raises(ValueError):
         Agent(name="dag", kind="atlas", mode="planned_dag", options=opts)
+
+
+def test_coding_limit_and_closeout_are_independent_planned_dag_controls():
+    def arm(**options):
+        return Agent(name="dag", kind="atlas", mode="planned_dag", options=options)
+
+    assert PairedStudy.factor(arm(), arm(graph_coding_max_turns=8)) == "graph_coding_max_turns"
+    assert PairedStudy.factor(arm(), arm(graph_turn_closeout=False)) == "graph_turn_closeout"
+    with pytest.raises(ValueError):
+        PairedStudy.factor(arm(), arm(graph_coding_max_turns=8, graph_turn_closeout=False))
+    with pytest.raises(ValueError):
+        PairedStudy.factor(arm(), arm(graph_coding_max_turns=12))
+    with pytest.raises(ValueError):
+        Agent(
+            name="main", kind="atlas", mode="main_dynamic", options={"graph_coding_max_turns": 12}
+        )
 
 
 def test_new_problem_oracles(tmp_path):

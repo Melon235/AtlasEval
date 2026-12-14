@@ -30,6 +30,27 @@ uv run atlaseval diagnose "$RUN" --regrade "$REV" --out ./diagnostics
 
 节点序号按计划波次生成，同一波内沿用冻结计划的顺序。它只在本次试验内有效。工具事件保存到回执和 `trace.jsonl`，通过父事件关联到节点。下游节点的 `BLOCKED_DEPENDENCY` 表示依赖未满足。
 
+#### 回合与预算
+
+支持节点轮次记录的 AtlasRuntime 会在诊断和轨迹的节点事件中提供 `worker_execution`。旧版本未记录的字段保持缺失。该记录仅辅助定位，不改变原判。
+
+- `turns_used / max_turns` 表示已进入的 AnyCode 回合数与冻结上限。`request_attempts` 包含未获准发出的请求和同一轮内的传输回退。两者都不能直接代表计费次数。
+- `stop_reason` 是节点原生停止原因，`provider_stop` 是末次已结算请求的模型停止原因。若末次请求未发出，后者为空。宿主失败码单列。只有失败节点明确报告 `max_turns`、回合数达到冻结上限且宿主记录一致时，`TASK_EXECUTION_FAILED` 才会附加 `WORKER_MAX_TURNS`。
+- `phase` 表示节点最后进入的阶段。依次为 `normal`、`remind`、`finish_tools` 和 `text_only`。`closeout_issue` 标明尚有工作未完成、末轮工具调用被拦截或交付不完整。
+- `WORKER_BUDGET_REJECTED` 表示宿主在模型调用前拒绝预留。`admission_rejection` 记录当时的剩余额度、输入原始估算、放大后的输入估算、输出预留及合计需求。诊断要求合计等于放大后的输入估算加输出预留且大于剩余额度。网关限额仍单独归因。
+
+在支持该配置的 Runtime 上，可在 `kind: atlas`、`mode: planned_dag` 的 Agent 中按需设置以下选项。不指定时使用被测版本的默认值。显式配置会传给该版本的调度器，旧版本若不支持相应配置会在校验时失败。
+
+```yaml
+options:
+  graph_coding_max_turns: 12
+  graph_turn_closeout: true
+```
+
+上限可设为 4 到 20 的整数。做单因素比较时先在关闭收尾的条件下比较 8 与 12 轮，再固定 12 轮比较开关。保持模型、思考模式、单题预算和题集一致。
+
+#### 交付、授权与工具事件
+
 - 新版运行时在发布节点输出前检查交付。生产者仍用 `CONTEXT_INVALID` 或 `MISSING_REQUIRED_CONTEXT`。当节点执行记录和宿主回执给出的原因一致时，`events` 会附上受控的具体原因，例如 `CONTEXT_OUTPUT_TRUNCATED`、`CONTEXT_INVALID_JSON`、`CONTEXT_MISSING_FIELD`、`CONTEXT_MISSING_PORT`、`CONTEXT_MAX_BYTES_EXCEEDED`。只有与本次失败节点对应且尚未恢复的交付问题才进入 `details`。缺少证据时不会根据 Token 用量推断截断。
 - `json_handoff` 的纠正次数只统计格式纠正。若去掉围栏后交付仍未通过，关联的事件标记为未恢复。没有 JSON 纠正器的绑定也能用 `context_delivery` 记录交付失败。诊断不会修改评分、泄露字段内容或重新执行工具。
 - `GRAPH_SCOPE_DENIED` 和 `GRAPH_TOOL_NOT_GRANTED` 表示调用在执行前就被拒绝。整个计划在冻结前返回的 `GRAPH_TOOLS_DENIED` 另行统计。

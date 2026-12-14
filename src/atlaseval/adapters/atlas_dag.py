@@ -156,6 +156,11 @@ async def run_graph(payload, address, check):
     repairs = payload.get("planner_repairs", 0)
     hint = payload.get("read_only_hint", False)
     writer_hint = payload.get("writer_read_hint", False)
+    # Omit overrides on older pinned hosts. Explicit unsupported settings
+    # must fail validation instead of silently evaluating a different policy.
+    scheduler = {
+        k: payload[k] for k in ("graph_coding_max_turns", "graph_turn_closeout") if k in payload
+    }
     graph = GraphCodingRun(
         PlanRequest(
             run_id=run_id,
@@ -173,6 +178,7 @@ async def run_graph(payload, address, check):
         limit_tokens=payload["tokens"] or DEFAULT_BUDGET_TOKENS,
         run_dir=root / "graph",
         config=AtlasConfig(
+            **({"scheduler": scheduler} if scheduler else {}),
             provider=ProviderConfig(model=model),
             sandbox=SandboxConfig(
                 enabled=True, provider="opensandbox", endpoint=host, protocol=protocol, image=image

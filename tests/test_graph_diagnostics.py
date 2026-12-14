@@ -123,6 +123,13 @@ def test_projection_only_labels_a_matching_failed_call(tool, code):
     m, o = asyncio.run(wrap.chat(msgs, opts))
     assert m is msgs and o is opts and wrap.stream(msgs, opts) is opts
     assert labels == {(SECRET, "1"): "READ_OFFSET_RANGE"}
+    labels.clear()
+    wrap.stream([*msgs, NS(role="user", content=[NS(type="text")])], opts)
+    assert labels == {(SECRET, "1"): "READ_OFFSET_RANGE"}
+    labels.clear()
+    wrap.stream([*msgs, NS(role="assistant"), NS(role="user", content=[])], opts)
+    assert not labels
+    wrap.stream(msgs, opts)
     rows = [action(1, tool=tool), action(2, "completed", node_id="end")]
     events = diag.project(*fixtures(), rows, labels, {})
     assert events[-2]["code"] == code and events[-2]["recovered"] is False
@@ -173,3 +180,95 @@ def test_unconfirmed_context_detail_stays_unknown(issue, record):
     )
     assert observation == "partial" and events[-1]["code"] == "UNKNOWN"
     assert SECRET not in json.dumps(events)
+
+
+def _turn_fixture(stop="max_turns", code="TASK_EXECUTION_FAILED"):
+    plan, execution = fixtures()
+    plan.nodes[1].max_turns = 8
+    execution.nodes[SECRET].worker_stop_reason = stop
+    execution.nodes[SECRET].reason_code = code
+    info = dict(
+        max_turns=8,
+        turns_used=8,
+        stop_reason=stop,
+        phase="normal",
+        closeout_enabled=False,
+        raw_output=SECRET,
+    )
+    requests = [
+        dict(turn=i, settlement="reported", stop_reason="tool_use", raw=SECRET) for i in range(1, 9)
+    ]
+    row = dict(status="failed", reason_code=code, worker_execution=info, requests=requests)
+    return plan, execution, row
+
+
+def _spans(tmp_path, plan, execution, row):
+    events, _ = diag.capture(
+        tmp_path, plan, execution, dict(actions=[], execution={SECRET: row}), {}
+    )
+    assert SECRET not in json.dumps(events)
+    return list(graph_spans(events))
+
+
+def test_native_turn_evidence_separates_provider_and_worker_stops(tmp_path):
+    plan, execution, row = _turn_fixture()
+    row["requests"].insert(0, dict(turn=1, settlement="written_off", error=SECRET))
+    worker, blocked = _spans(tmp_path, plan, execution, row)
+    assert blocked.worker_execution is None
+    info = worker.worker_execution
+    assert info.max_turns == info.turns_used == 8 and info.request_attempts == 9
+    assert info.stop_reason == "max_turns" and info.provider_stop == "tool_use"
+    assert info.admission_rejection is None
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"stop_reason": "success"},
+        {"stop_reason": SECRET},
+        {"max_turns": 9},
+        {"phase": SECRET},
+        {"turns_used": True},
+        {"turns_used": 7},
+        {"closeout_issue": SECRET},
+    ],
+)
+def test_unconfirmed_or_malformed_turn_receipt_preserves_original_code(tmp_path, change):
+    plan, execution, row = _turn_fixture()
+    row["worker_execution"].update(change)
+    worker, _ = _spans(tmp_path, plan, execution, row)
+    assert worker.worker_execution is None and worker.diagnostic_code == "TASK_EXECUTION_FAILED"
+
+
+def test_rejection_is_local_to_the_failed_request_and_only_exports_verified_counts(tmp_path):
+    plan, execution, row = _turn_fixture("provider_unavailable", "BUDGET_EXHAUSTED")
+    numbers = dict(
+        remaining_tokens=16555,
+        raw_prompt_estimate=14729,
+        scaled_prompt_estimate=16939,
+        completion_reserve=4096,
+        estimated_tokens=21035,
+        used_tokens=83445,
+        reserved_tokens=0,
+        written_off_tokens=0,
+        worker=SECRET,
+    )
+    last = row["requests"][-1]
+    last.update(settlement="rejected", reason_code="BUDGET_EXHAUSTED", admission_rejection=numbers)
+    worker, _ = _spans(tmp_path, plan, execution, row)
+    info = worker.worker_execution
+    assert info.provider_stop is None
+    assert info.admission_rejection.estimated_tokens == 21035
+    assert info.admission_rejection.remaining_tokens == 16555
+    for corrupt in [
+        {"estimated_tokens": 9},
+        {"remaining_tokens": True},
+        {"reserved_tokens": -1},
+        {"scaled_prompt_estimate": SECRET},
+    ]:
+        last["admission_rejection"] = numbers | corrupt
+        worker, _ = _spans(tmp_path, plan, execution, row)
+        assert worker.worker_execution.admission_rejection is None
+    last.update(settlement="reported", admission_rejection=numbers)
+    worker, _ = _spans(tmp_path, plan, execution, row)
+    assert worker.worker_execution.admission_rejection is None

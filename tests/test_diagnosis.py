@@ -245,3 +245,66 @@ def test_context_detail_requires_the_failed_producer_and_unresolved_host_event()
     assert row["stage"] == "context" and row["code"] == "CONTEXT_INVALID"
     assert row["details"] == ["CONTEXT_OUTPUT_TRUNCATED"]
     assert diagnosis.inspect_grade(g, OTHER)["details"] == []
+
+
+def test_worker_turns_require_native_attribution_and_an_explicit_stop():
+    from atlaseval.agent_trace import project
+
+    info = dict(
+        max_turns=8, turns_used=8, request_attempts=9, phase="normal", closeout_enabled=False
+    )
+
+    def failure(**data):
+        return obs(
+            1, "writer", "TASK_EXECUTION_FAILED", kind="worker", worker_execution=info | data
+        )
+
+    code = "TASK_EXECUTION_FAILED"
+    event = failure(stop_reason="max_turns")
+    g = grade(event, code=code)
+    row = diagnosis.inspect_grade(g, ATLAS)
+    assert row["stage"] == "worker" and row["details"] == ["WORKER_MAX_TURNS"]
+    assert row["events"][0]["worker_execution"]["request_attempts"] == 9
+    assert (
+        project(g, ATLAS, "a" * 64)["events"][1]["worker_execution"]["stop_reason"] == "max_turns"
+    )
+    assert "worker_execution" not in diagnosis.inspect_grade(g, OTHER)["events"][0]
+    for span in [
+        failure(),
+        failure(stop_reason="success"),
+        event.model_copy(update={"source": "self-reported"}),
+        event.model_copy(update={"status": "ok"}),
+    ]:
+        assert not diagnosis.inspect_grade(grade(span, code=code), ATLAS)["details"]
+    assert not diagnosis.inspect_grade(grade(event, code="GRAPH_TOOL_FAILED"), ATLAS)["details"]
+    blocked = failure(closeout_enabled=True, phase="text_only", closeout_issue="tool_blocked")
+    assert diagnosis.inspect_grade(grade(blocked, code=code), ATLAS)["details"] == [
+        "CLOSEOUT_TOOL_BLOCKED"
+    ]
+
+
+def test_only_a_native_budget_refusal_explains_graph_budget_failure():
+    info = dict(
+        max_turns=12,
+        turns_used=4,
+        request_attempts=4,
+        phase="normal",
+        closeout_enabled=True,
+        admission_rejection=dict(
+            remaining_tokens=1,
+            raw_prompt_estimate=100,
+            scaled_prompt_estimate=115,
+            completion_reserve=4096,
+            estimated_tokens=4211,
+            used_tokens=125,
+            reserved_tokens=0,
+            written_off_tokens=0,
+        ),
+    )
+    event = obs(1, "writer", "BUDGET_EXHAUSTED", kind="worker", worker_execution=info)
+    g = grade(event, code="BUDGET_EXHAUSTED", execution="budget_exceeded")
+    row = diagnosis.inspect_grade(g, ATLAS)
+    assert row["code"] == "AGENT_BUDGET" and row["details"] == ["WORKER_BUDGET_REJECTED"]
+    assert row["events"][0]["worker_execution"]["admission_rejection"]["remaining_tokens"] == 1
+    gateway = grade(event, execution="budget_exceeded", note="limit: tokens")
+    assert not diagnosis.inspect_grade(gateway, ATLAS)["details"]

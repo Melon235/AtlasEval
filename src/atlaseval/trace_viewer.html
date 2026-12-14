@@ -188,6 +188,12 @@ function renderChain(target){
     if(e.name&&e.name!==e.kind)heading.append(node('code',e.name));
     let line=origins[e.source];
     if(e.node)line+='  ·  节点 '+e.node;
+    if(e.worker_execution){
+      const w=e.worker_execution;
+      line+='  ·  回合 '+w.turns_used+'/'+w.max_turns+'  ·  请求尝试 '+w.request_attempts;
+      if(w.stop_reason)line+='  ·  '+w.stop_reason;
+      if(w.closeout_issue)line+='  ·  '+w.closeout_issue;
+    }
     if(e.step)line+='  ·  步骤 '+e.step;
     if(e.effect)line+='  ·  '+e.effect;
     if(e.retry_of)line+='  ·  重试 #'+e.retry_of;
@@ -240,6 +246,22 @@ function inspect(e){
     const dl=node('dl');
     pair(dl,'来源',origins[e.source]);
     for(const [key,title] of Object.entries(fields))pair(dl,title,e[key]);
+    const w=e.worker_execution;
+    if(w){
+      pair(dl,'节点回合',w.turns_used+' / '+w.max_turns);
+      pair(dl,'请求尝试',w.request_attempts);
+      pair(dl,'节点停止原因',w.stop_reason);
+      pair(dl,'末次模型停止原因',w.provider_stop);
+      pair(dl,'收尾阶段',w.closeout_enabled?w.phase:'未开启');
+      pair(dl,'收尾异常',w.closeout_issue);
+      const b=w.admission_rejection;
+      if(b){
+        pair(dl,'剩余 Token',b.remaining_tokens);
+        pair(dl,'预估输入 Token',b.scaled_prompt_estimate);
+        pair(dl,'预留输出 Token',b.completion_reserve);
+        pair(dl,'合计需求 Token',b.estimated_tokens);
+      }
+    }
     top.append(focus,dl);
     for(const [key,title] of [['parent','上级'],['retry_of','原请求'],['recovered_by','恢复操作']]){
       if(e[key])top.append(link(title,e[key]));

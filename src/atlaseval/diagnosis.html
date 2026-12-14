@@ -70,6 +70,22 @@ const state={ok:'成功',error:'失败',denied:'拒绝',invalid:'参数无效',f
 const tips={MULTIPLE_SINKS:'图中存在多个没有后继的节点。核对每条分支是否都能到达唯一的最终节点。',READ_OFFSET_RANGE:'读取起始行超出文件范围。先验证读取节点能否在原有授权内重新从文件开头读取，检查失败是否真正解除。',INVALID_ARGUMENT:'工具输入未通过校验。核对工具参数约束和参数类型。',GRAPH_SCOPE_DENIED:'主机在执行前拒绝了这次访问。核对节点读写范围和申请的目标。',GRAPH_TOOL_NOT_GRANTED:'该节点没有获得此工具。核对规划角色与主机工具列表。',GRAPH_TOOL_FAILED:'没有足够的逐次证据确定具体原因。请保留原判，用带节点诊断的受控样例复现。',GRAPH_TOOLS_DENIED:'先检查规划节点的角色、可用工具和所需能力，再检查是否存在相互矛盾的声明。',GRAPH_PATH_DENIED:'核对写入目标是否同时出现在同一节点的读取授权范围内，并检查主机批准的文件。',REMOVED_FILE:'交付物中少了原始文件。先用合成文件验证初始化和导出路径，单凭提交无法确认是谁删除了文件。',MISSING_REQUIRED_CONTEXT:'检查上游节点是否发布了下游所需的输出，以及绑定是否指向正确的输出端口。',CONTEXT_INVALID:'检查生产者的输出类型和消费者绑定的预期类型。',SCHEMA_INVALID:'检查规划结果的结构和必填字段。',LIMIT_RUN_COST:'先区分实际费用耗尽与尚未结算的并发预留，再决定是否需要补测。',PASS:'最终交付已通过。单次错误或重试应与任务终态分开分析。'};
 function el(tag,text,cls){let x=document.createElement(tag);if(text!=null)x.textContent=text;if(cls)x.className=cls;return x}
 const tag=k=>el('span',state[k]||k,'tag '+k);
+Object.assign(tips,{
+ WORKER_MAX_TURNS:'节点已用完回合。核对最后一次工具结果，确认是否还有交付所需的文本回合。',
+ WORKER_BUDGET_REJECTED:'主机拒绝了下一次请求。比较预估输入、预留输出和剩余预算，拒绝的请求没有发给模型。',
+ CLOSEOUT_TOOL_BLOCKED:'模型在纯文本交付阶段仍然请求工具。宿主已拦截该操作。',
+ CLOSEOUT_INCOMPLETE:'最后一轮没有产生完整交付。请核对模型停止原因。'
+});
+function workerFacts(w){
+ const lines=['回合 '+w.turns_used+' / '+w.max_turns+' · 请求尝试 '+w.request_attempts];
+ if(w.stop_reason)lines.push('节点停止 '+w.stop_reason);
+ if(w.provider_stop)lines.push('末次模型停止 '+w.provider_stop);
+ if(w.closeout_enabled)lines.push('阶段 '+w.phase);
+ if(w.closeout_issue)lines.push('收尾异常 '+w.closeout_issue);
+ const b=w.admission_rejection;
+ if(b)lines.push('输入估算 '+b.scaled_prompt_estimate+' + 输出预留 '+b.completion_reserve+' = '+b.estimated_tokens+' Token，剩余 '+b.remaining_tokens);
+ return lines.join(' · ');
+}
 function add(tr,v){let cell=el('td');cell.append(v instanceof Node?v:document.createTextNode(String(v)));tr.append(cell);return cell}
 const count=(a,b)=>a==null||b==null?'—':a+' / '+b;
 const pct=(a,b)=>b?(100*a/b).toFixed(1)+'%':'—';
@@ -96,7 +112,10 @@ function inspect(r){
  $('suggest').textContent=tips[r.details[0]]||tips[r.code]||'结合节点序号、判分结果和对照试次复核。错误码仅说明观测到的现象。';
  $('trace').replaceChildren();
  for(const e of r.events){
- let tr=el('tr');add(tr,e.node==null?'—':'N'+e.node);add(tr,(e.source==='reported'?'自报 · ':'')+(e.name==='other'?e.kind:e.name));add(tr,tag(e.code==='BLOCKED_DEPENDENCY'?'blocked':e.status));add(tr,el('code',e.code||'—'));add(tr,e.recovered==null?'—':e.recovered?'是':'否');$('trace').append(tr)}
+ let tr=el('tr');add(tr,e.node==null?'—':'N'+e.node);add(tr,(e.source==='reported'?'自报 · ':'')+(e.name==='other'?e.kind:e.name));add(tr,tag(e.code==='BLOCKED_DEPENDENCY'?'blocked':e.status));
+ const cell=add(tr,el('code',e.code||'—'));
+ if(e.worker_execution)cell.append(el('br'),el('small',workerFacts(e.worker_execution)));
+ add(tr,e.recovered==null?'—':e.recovered?'是':'否');$('trace').append(tr)}
  $('empty').hidden=!!r.events.length;
  $('empty').textContent='　没有逐次工具状态。'+(r.recorded_tools.length?'记录到的工具类别为 '+r.recorded_tools.join('、'):'');
  $('digest').textContent='原判 SHA-256  '+r.grade_sha256;
