@@ -123,6 +123,46 @@ def test_provider_usage_missing_pauses_every_trial(monkeypatch):
             worker.join()
 
 
+@pytest.mark.parametrize("stream", [True, False])
+def test_incomplete_chunked_response_stops_billing_without_replay(monkeypatch, stream):
+    seen = []
+
+    class Interrupted(BaseHTTPRequestHandler):
+        def do_POST(self):
+            self.rfile.read(int(self.headers["Content-Length"]))
+            seen.append(self.path)
+            self.send_response(200)
+            self.send_header("Transfer-Encoding", "chunked")
+            self.end_headers()
+            # Even a complete-looking payload is untrusted without the final chunk.
+            partial = b'{"usage":{"prompt_tokens":15,"completion_tokens":4}}'
+            if stream:
+                partial = b"data: " + partial + b"\n\n"
+            self.wfile.write(b"%x\r\n" % len(partial) + partial + b"\r\n")
+            self.close_connection = True
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), Interrupted) as server:
+        worker = threading.Thread(target=server.serve_forever, daemon=True)
+        worker.start()
+        try:
+            monkeypatch.setenv("DEEPSEEK_BASE_URL", f"http://127.0.0.1:{server.server_port}")
+            monkeypatch.setenv("DEEPSEEK_API_KEY", "test-only")
+            billing = ledger(provider="openai", run_cost=5)
+            first = meter(billing)
+            status, body = first.chat(data(stream=stream))
+            assert status == 502 and body["error"]["code"] == "incomplete_provider_response"
+            assert first.trace[-1].status == "error" and first.trace[-1].http_status == 502
+            assert first.trace[-1].diagnostic_code == "PROVIDER_FAILURE"
+            assert first.providers_failed == 1 and first.tokens == 0
+            assert billing.uncertain and first.uncertain and billing.held > 0
+            assert billing.spent == 0 and first.pending == 0
+            assert meter(billing).chat(data())[0] == 403
+            assert len(seen) == 1 and "private content" not in str(first.trace)
+        finally:
+            server.shutdown()
+            worker.join()
+
+
 def test_token_precheck_reserves_only_estimate_and_bills_reported_usage():
     # A long instruction shouldn't exhaust 100k tokens because it contains many bytes.
     billing = ledger()

@@ -11,6 +11,7 @@ import threading
 import time
 from collections import Counter
 from contextlib import contextmanager
+from http.client import IncompleteRead
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.error import HTTPError
 from urllib.parse import urlsplit
@@ -366,6 +367,17 @@ class Meter:
             code = exc.code
             billed = code >= 500
             return code, {"error": {"message": "provider request rejected"}}
+        except IncompleteRead:
+            # A 200 header does not certify a complete body. Keep the reservation
+            # in finally and never infer billable usage from partial bytes.
+            code = 502
+            extra["diagnostic_code"] = "PROVIDER_FAILURE"
+            return code, {
+                "error": {
+                    "code": "incomplete_provider_response",
+                    "message": "provider response interrupted before completion",
+                }
+            }
         except (OSError, ValueError, KeyError, TypeError, AttributeError):
             code = 502
             return code, {"error": {"message": "provider unavailable or malformed response"}}
