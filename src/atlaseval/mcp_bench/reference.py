@@ -10,6 +10,27 @@ TOOL = "microsoft_docs_search"
 QUERY = "Azure Functions triggers overview"
 
 
+def citation_contract():
+    """Require the single published URL to come from this exact Learn search."""
+    import json
+
+    from atlasos.planning.read_contract import ReadContract, ReadRule
+
+    rule = ReadRule(
+        node="documents",
+        profile="research_worker",
+        tool=f"mcp_learn_{TOOL}",
+        arguments_json=json.dumps({"query": QUERY}),
+        slot="document",
+        fields=(("url", "contentUrl"),),
+        url_field="url",
+        url_line_label="ContentUrl",
+        hosts=(HOST,),
+        required_fields=("url",),
+    )
+    return ReadContract((rule,), "combine", "general_worker", unwrap_single=True)
+
+
 def valid_reply(text):
     return (
         isinstance(text, str)

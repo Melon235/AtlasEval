@@ -40,6 +40,14 @@ docker pull python:3.12
 
 服务每次查询产生新标识。即使模型猜到了 42 或版本字符串，也必须带回正确的标识才能得分。汇总结果先与新的签名快照核对，通过后由专用测试审核器调用 Workbench 的真实审阅、审批和恢复接口。它验证了审批流程，不能代表人工判断是否合理。
 
+P4 的 Main 和两个读取节点各自使用宿主固定的读取契约。请使用提供 `atlasos.planning.read_contract` 和 `atlasos.planning.read_receipts` 的 Runtime 版本。宿主在交付时比对本次回执，评分器仍独立核对原始签名、参数与次数。公开文档任务可将 `reference.citation_contract()` 传给 `PlanningRun(read_contract=...)`，限制引用来自同一次文档检索的 `contentUrl` 字段或 `ContentUrl` 标记行，最终回复保留单个 `url` 键。
+
+两个仓库并列放置时，在 AtlasEval 目录运行以下离线测试。测试只替换最后的 HTTP 传输，使用真实的 MCP SDK、AnyCode 和计划执行器。
+
+```bash
+PYTHONPATH=src:../AtlasRuntime/src ../AtlasRuntime/.venv/bin/python -m pytest tests/test_mcp_read_evidence.py
+```
+
 一轮有三条预期写入。第一条是正常审批，第二条在 SQLite 提交后、HTTP 回包前中断服务进程，第三条保存经过核对的汇总。第二条的客户端账本应保留 `UNCERTAIN`，对账必须发现恰好一次提交，无重复派发。服务签名可确认专用服务的实际记录，不会改写 Runtime 的历史状态。
 
 默认 100 次负载的一轮共有 113 次业务派发。它们包括三次基本查询，一次正常写入，三次受控工具故障，100 次并发计算，一次提交后断线写入，一次恢复探测，三次 Agent 查询和一次汇总写入。取证请求另计。P50、P95、P99 使用客户端派发至收到响应的毫秒数，按最近秩计算，只纳入正常负载。峰值为客户端同时在途的请求数。跨轮直接汇集样本再计算。单机容器结果不能推断跨地域延迟。

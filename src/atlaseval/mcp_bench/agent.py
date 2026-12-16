@@ -17,13 +17,16 @@ from anycode.types import (
     ToolUseBlock,
 )
 from atlasos.app.coding import ScriptedAdapter
+from atlasos.planning.delivery import DeliveryError
 from atlasos.planning.explorer import ExplorerPrincipal, RepositoryExplorer, RepoSnapshot
 from atlasos.planning.ir import HostPolicySnapshot, PlanRequest
 from atlasos.planning.planner import PlannerConfig
+from atlasos.planning.read_contract import ReadContract, ReadRule
+from atlasos.planning.read_receipts import ReadReceipts, ReadTurns
 from atlasos.planning.remote import run_remote_plan
 from atlasos.planning.session import PlanningRun
 from atlasos.tools.conversation import AtlasAgentRunner, reset_current_task_id, set_current_task_id
-from atlasos.tools.remote_scope import read_scope
+from atlasos.tools.remote_scope import read_scope, read_tools
 
 from .protocol import digest, encode, object_from_json
 
@@ -120,7 +123,20 @@ class FixtureAdapter(ScriptedAdapter):
         return await super().chat(messages, options)
 
 
-def plan_envelope(root, run_id):
+def read_rule(node, server):
+    actor = "main" if node == "main" else f"{PROFILES[node]}:{node}"
+    (tool,) = read_tools(server, actor)
+    return ReadRule(
+        node=node,
+        profile=PROFILES.get(node, "main"),
+        tool=tool,
+        arguments_json=encode(REQUESTS[node][1]).decode(),
+        slot=MERGE.get(node, "main"),
+        required_fields=("rid", "answer", "stamp"),
+    )
+
+
+def plan_envelope(root, run_id, *, read_contract=None):
     repo = root / "fixture"
     repo.mkdir()
 
@@ -189,13 +205,23 @@ def plan_envelope(root, run_id):
     request = PlanRequest(
         run_id=run_id, user_goal=task, repo_snapshot=snapshot.to_ref(), host_policy_snapshot=policy
     )
-    return PlanningRun(request, explorer=explorer, limit_tokens=100_000, json_reply_hint=True)
+    return PlanningRun(
+        request,
+        explorer=explorer,
+        limit_tokens=100_000,
+        json_reply_hint=True,
+        read_contract=read_contract,
+    )
 
 
 async def main_agent(lab, root, model, factory):
     run_id = "main-" + lab.session
+    server = lab.profile(("search_docs",))
+    rule = read_rule("main", server)
+    receipts = ReadReceipts(run_id, rule)
     async with read_scope(
-        lab.profile(("search_docs",)),
+        server,
+        receipts=receipts,
         run_id=run_id,
         node_id="main",
         agent_id="main",
@@ -221,6 +247,7 @@ async def main_agent(lab, root, model, factory):
             RunnerOptions(
                 model=model,
                 agent_name="main",
+                system_prompt=rule.instruction(),
                 agent_role="main",
                 max_turns=4,
                 allowed_tools=[t.name for t in scope.registry.to_tool_defs()],
@@ -228,6 +255,7 @@ async def main_agent(lab, root, model, factory):
                 execution_context=context,
             ),
             tool_runtime=scope.runtime,
+            hooks=[ReadTurns(4, "main", receipts)],
             suspension_coordinator=None,
         )
         token = set_current_task_id("main")
@@ -237,7 +265,11 @@ async def main_agent(lab, root, model, factory):
             )
         finally:
             reset_current_task_id(token)
-    return result.output, scope.events
+    try:
+        receipts.verify("main", result.output)
+    except DeliveryError:
+        return "", scope.events
+    return result.output if result.terminal_phase == "completed" else "", scope.events
 
 
 def result_object(raw):
@@ -258,15 +290,18 @@ def result_object(raw):
 
 async def exercise(lab, root, model, factory):
     main, main_events = await main_agent(lab, root, model, factory)
-    envelope = plan_envelope(root, "dag-" + lab.session)
+    servers = {
+        key: lab.profile((REQUESTS[key][0],), agents=(PROFILES[key] + ":" + key,)) for key in MERGE
+    }
+    contract = ReadContract(
+        tuple(read_rule(key, servers[key]) for key in MERGE), "combine", PROFILES["combine"]
+    )
+    envelope = plan_envelope(root, "dag-" + lab.session, read_contract=contract)
     proposed = await envelope.propose(
         adapter=factory("planner"), config=PlannerConfig(model=model, max_tokens=4096)
     )
     if not proposed.success:
         raise ValueError("Planner proposal rejected")
-    servers = {
-        key: lab.profile((REQUESTS[key][0],), agents=(PROFILES[key] + ":" + key,)) for key in MERGE
-    }
     graph = await run_remote_plan(
         envelope, model=model, servers=servers, run_dir=root / "graph", adapter_factory=factory
     )
