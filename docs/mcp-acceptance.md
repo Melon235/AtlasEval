@@ -40,7 +40,7 @@ docker pull python:3.12
 
 服务每次查询产生新标识。即使模型猜到了 42 或版本字符串，也必须带回正确的标识才能得分。汇总结果先与新的签名快照核对，通过后由专用测试审核器调用 Workbench 的真实审阅、审批和恢复接口。它验证了审批流程，不能代表人工判断是否合理。
 
-P4 的 Main 和两个读取节点各自使用宿主固定的读取契约。请使用提供 `atlasos.planning.read_contract` 和 `atlasos.planning.read_receipts` 的 Runtime 版本。宿主在交付时比对本次回执，评分器仍独立核对原始签名、参数与次数。公开文档任务可将 `reference.citation_contract()` 传给 `PlanningRun(read_contract=...)`，限制引用来自同一次文档检索的 `contentUrl` 字段或 `ContentUrl` 标记行，最终回复保留单个 `url` 键。
+P4 的 Main 和两个读取节点各自使用宿主固定的读取契约。请使用提供 `atlasos.planning.read_contract` 和 `atlasos.planning.read_receipts` 的 Runtime 版本。宿主在交付时比对本次回执，评分器仍独立核对原始签名、参数与次数。公开文档任务可将 `reference.citation_contract()` 传给 `PlanningRun(read_contract=...)`。Microsoft Learn 的引用只能来自本次检索的 `results[].contentUrl`，最终回复保留单个 `url` 键。公网检查的 `citation_count` 统计可引用的 Azure Functions 文档链接，去重后至少需要一条。仅在正文中出现的链接不计入。
 
 两个仓库并列放置时，在 AtlasEval 目录运行以下离线测试。测试只替换最后的 HTTP 传输，使用真实的 MCP SDK、AnyCode 和计划执行器。
 
@@ -69,7 +69,7 @@ D=mcp-results/run-01
 
 验收和复核命令用 0 表示通过，1 表示有证据但未达标，2 表示输入、完整性、配置或环境阻塞。运行阶段无法完成时，仅保留脱敏 `failure.json`，此时不能计为通过。若用于真实模型验收，将 `--require-live` 添加到带公钥和摘要的 `mcp verify` 命令。脚本或模拟结果即使所有离线检查都通过也会退出 1。
 
-- `acceptance/client.json` 包含初始和汇总写入前的服务端签名快照，客户端事件、受测连接计数、合成返回值、审批结果、节点调用摘要、上下文引用身份和模型模式。
+- `acceptance/client.json` 包含初始和汇总写入前的服务端签名快照，客户端事件、受测连接计数、合成返回值、审批结果、节点调用摘要、上下文引用身份和模型模式。排查 P4 时先查看 `agent_evidence.main_issue` 和 `agent_evidence.node_issues`。前者记录 Main 的交付问题，后者按节点列出未完成的原因与交付错误码。早期报告可能没有这两个字段。
 - `acceptance/service.json` 是最后的 Ed25519 签名快照。会话相同，三次挑战值必须各不相同。工具输入、写入正文和服务返回均用摘要见证。
 - `acceptance/summary.json` 给出分项布尔值和指标，`report.html` 可离线展开。两者由评分器重建，`seal.json` 记录这四个文件的 SHA-256，校验器也会拒绝多余文件和符号链接。
 - `build.json` 记录镜像、依赖锁、源码及部署脚本摘要和试次配置。每份客户端证据绑定这一构建摘要。`aggregate.json` 记录各轮封存摘要、请求统计和整批摘要。复核时要求试次完整、会话和签名公钥不重复。

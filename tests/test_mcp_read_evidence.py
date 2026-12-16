@@ -7,6 +7,25 @@ from types import SimpleNamespace
 import pytest
 
 from atlaseval.mcp_bench import reference
+from atlaseval.mcp_bench.protocol import digest
+
+
+def test_learn_query_schema_pin():
+    """A change in Learn's public tool schema requires an explicit review."""
+    schema = {
+        "type": "object",
+        "properties": {
+            "query": {
+                "description": (
+                    "a query or topic about Microsoft/Azure products, services, platforms, "
+                    "developer tools, frameworks, or APIs"
+                ),
+                "type": "string",
+                "default": None,
+            }
+        },
+    }
+    assert digest(schema) == reference.SCHEMA
 
 
 def test_unseen_link_cannot_pass_by_consensus():
@@ -21,13 +40,33 @@ def test_unseen_link_cannot_pass_by_consensus():
     book.request(rule.node, [call])
     book.begin(rule.node, rule.tool, call.input)
     observed = "https://learn.microsoft.com/en-us/azure/azure-functions/observed"
-    source = json.dumps([{"contentUrl": observed}])
+    source = json.dumps({"results": [{"contentUrl": observed}]})
     book.returned(rule.node, SimpleNamespace(data=source, is_error=False))
     invented = {"url": "https://learn.microsoft.com/en-us/azure/azure-functions/unobserved"}
     with pytest.raises(DeliveryError, match="mcp_source_mismatch"):
         book.verify(rule.node, json.dumps(invented))
     with pytest.raises(DeliveryError, match="mcp_merge_mismatch"):
         book.verify(policy.final, json.dumps(invented))
+
+
+def test_learn_citations_come_only_from_search_results():
+    pytest.importorskip("atlasos")
+    url = "https://learn.microsoft.com/en-us/azure/azure-functions/functions-triggers-bindings"
+    row = {"title": "Triggers", "content": "See also " + url, "contentUrl": url}
+    source = json.dumps({"results": [row, row]})
+    assert reference.citation_count(source) == 1
+    rule = reference.citation_contract().rules[0]
+    assert rule.choices(source)[0] == {"url": url}
+    for invalid in (
+        json.dumps({"results": [{"content": "Triggers " + url}]}),
+        json.dumps({"results": [{**row, "contentUrl": "https://other.example/test"}]}),
+        json.dumps({"results": [{**row, "contentUrl": "https://learn.microsoft.com/other"}]}),
+        json.dumps({"contentUrl": url, "results": []}),
+        '{"results":[],"results":[' + json.dumps(row) + "]}",
+        "ContentUrl: " + url,
+        "not JSON",
+    ):
+        assert reference.citation_count(invalid) == 0
 
 
 @pytest.fixture
@@ -153,6 +192,7 @@ def test_receipts_gate_handoff_and_note(service, tmp_path, case):
     assert all(result["nodes"][node]["released"] for node in REQUESTS)
     assert not result["nodes"]["combine"]["events"]
     if case == "success":
+        assert result["main_issue"] is None and result["node_issues"] == {}
         assert note and result["status"] == "succeeded"
         assert json.loads(note) == {
             "document": result["replies"]["documents"],
@@ -163,9 +203,13 @@ def test_receipts_gate_handoff_and_note(service, tmp_path, case):
     else:
         assert note is None
         if case == "skip_main":
+            assert result["main_issue"] == "mcp_missing_read"
             assert not result["replies"]["main"]
         elif case == "wrong_args":
             assert len(service.calls) <= 2
             assert all(args["rid"] != "changed" for args in service.calls)
         else:
             assert result["node_status"]["combine"] != "completed"
+            assert result["node_issues"]["combine"]["reason"]
+            if case == "merge_loss":
+                assert result["node_issues"]["combine"]["delivery"] == "mcp_merge_keys"

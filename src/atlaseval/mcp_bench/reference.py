@@ -5,9 +5,12 @@ import re
 import time
 
 HOST = "learn.microsoft.com"
-SCHEMA = "0ba81bee28db54ede813ea4f4969ce8a144c1393dbd5c0b0f76efc8aa2b29f84"
+SCHEMA = "b1d7589b4a6d00139f51ad373b19ce472452ff5a5f36fffa3af2217656600cc8"
 TOOL = "microsoft_docs_search"
 QUERY = "Azure Functions triggers overview"
+FUNCTIONS_URL = re.compile(
+    r"https://learn\.microsoft\.com/(?:[a-z-]+/)?azure/azure-functions/", re.I
+)
 
 
 def citation_contract():
@@ -22,9 +25,9 @@ def citation_contract():
         tool=f"mcp_learn_{TOOL}",
         arguments_json=json.dumps({"query": QUERY}),
         slot="document",
+        path=("results",),
         fields=(("url", "contentUrl"),),
         url_field="url",
-        url_line_label="ContentUrl",
         hosts=(HOST,),
         required_fields=("url",),
     )
@@ -34,13 +37,18 @@ def citation_contract():
 def valid_reply(text):
     return (
         isinstance(text, str)
-        and bool(
-            re.search(
-                r"https://learn\.microsoft\.com/(?:[a-z-]+/)?azure/azure-functions/", text, re.I
-            )
-        )
+        and FUNCTIONS_URL.search(text) is not None
         and "trigger" in text.lower()
     )
+
+
+def citation_count(text):
+    """Count eligible Functions URLs only in the tool's declared result records."""
+    try:
+        choices = citation_contract().rules[0].choices(text)
+    except (TypeError, ValueError, RecursionError):
+        return 0
+    return len({row["url"] for row in choices if FUNCTIONS_URL.match(row["url"])})
 
 
 async def check(*, managed_proxy: bool):
@@ -98,15 +106,21 @@ async def check(*, managed_proxy: bool):
             "result_bytes": len(reply.encode()),
             "result_sha256": hashlib.sha256(reply.encode()).hexdigest(),
             "valid_public_docs": not result.is_error and valid_reply(reply),
+            "citation_count": 0 if result.is_error else citation_count(reply),
         }
     finally:
         await client.close()
     kinds = [e["kind"] for e in events]
     evidence["event_types"] = kinds
-    evidence["passed"] = evidence["valid_public_docs"] and kinds == [
-        "mcp_ready",
-        "mcp_dispatch",
-        "mcp_completed",
-        "mcp_closed",
-    ]
+    evidence["passed"] = (
+        evidence["valid_public_docs"]
+        and evidence["citation_count"] > 0
+        and kinds
+        == [
+            "mcp_ready",
+            "mcp_dispatch",
+            "mcp_completed",
+            "mcp_closed",
+        ]
+    )
     return evidence
