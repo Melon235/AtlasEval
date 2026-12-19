@@ -3,7 +3,7 @@
 import os
 import sqlite3
 import uuid
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from decimal import Decimal
 from pathlib import Path
 
@@ -26,9 +26,13 @@ def _units(amount, *, cost=False):
     return int(scaled.to_integral_value(rounding="ROUND_CEILING"))
 
 
+def _directory():
+    return Path(os.getenv("ATLAS_EVAL_BUDGET_DIR") or Path.home() / ".local/share/atlaseval")
+
+
 @contextmanager
 def _transaction():
-    base = Path(os.getenv("ATLAS_EVAL_BUDGET_DIR") or Path.home() / ".local/share/atlaseval")
+    base = _directory()
     base.mkdir(parents=True, exist_ok=True, mode=0o700)
     conn = None
     try:
@@ -68,6 +72,33 @@ def _balance(db, name):
     return row, spent, held, pending
 
 
+def inspect_account(name):
+    """Read an existing account without creating a directory, database or reservation."""
+    TypeAdapter(Name).validate_python(name)
+    path = (_directory() / "budgets.sqlite3").resolve()
+    try:
+        with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=15)) as db:
+            db.row_factory = sqlite3.Row
+            db.execute("BEGIN")
+            return _account_summary(db, name)
+    except sqlite3.Error as exc:
+        raise ValueError("cannot read shared budget account") from exc
+
+
+def _account_summary(db, name):
+    row, charged, held, pending = _balance(db, name)
+    return dict(
+        name=name,
+        provider=row["provider"],
+        currency=row["currency"],
+        limit=row["ceiling"] / _SCALE,
+        spent=charged / _SCALE,
+        reserved=held / _SCALE,
+        remaining=(row["ceiling"] - charged - held) / _SCALE,
+        pending=pending,
+    )
+
+
 def account(name, *, limit=None, currency="CNY", spent=0, provider="openai"):
     TypeAdapter(Name).validate_python(name)
     with _transaction() as db:
@@ -85,17 +116,7 @@ def account(name, *, limit=None, currency="CNY", spent=0, provider="openai"):
             )
         elif spent:
             raise ValueError("opening spend requires account initialization")
-        row, charged, held, pending = _balance(db, name)
-        return dict(
-            name=name,
-            provider=row["provider"],
-            currency=row["currency"],
-            limit=row["ceiling"] / _SCALE,
-            spent=charged / _SCALE,
-            reserved=held / _SCALE,
-            remaining=(row["ceiling"] - charged - held) / _SCALE,
-            pending=pending,
-        )
+        return _account_summary(db, name)
 
 
 @contextmanager
