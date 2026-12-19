@@ -2,9 +2,20 @@
 
 AtlasEval 是面向完整 Agent 的评测框架。提供任务、工作区和受控服务，记录 Agent 的模型调用、工具操作与委派，独立验证最终产物和可观测副作用。可以比较多个 Agent，也可以对同一个 Agent 的版本、并发度和重试策略做回归测试。
 
-**0.12.0** 支持 AtlasRuntime、Qwen Code、Kimi Code、外部命令、HTTP 服务和 Python 插件。Harbor 负责部分 Agent 的执行环境，AtlasEval 负责实验设计、证据、判分和统计。
+**0.13.0** 支持 AtlasRuntime、Qwen Code、Kimi Code、外部命令、HTTP 服务和 Python 插件。Harbor 负责部分 Agent 的执行环境，AtlasEval 负责实验设计、证据、判分和统计。
 
 [使用指南](docs/guide.md) · [统计、回归与盲评校准](docs/reliability.md) · [外部任务调度](docs/dispatch.md) · [外部题库与成绩核验](docs/benchmarks.md) · [能力画像与评测知识](docs/knowledge.md) · [执行轨迹与故障重放](docs/trace.md) · [配对实验](docs/study.md) · [LLM 评审与下游复用](docs/rsi.md) · [设计草案](docs/design.md) · [框架调研与源码索引](docs/research.md) · [实验协议](docs/protocol.md) · [接入与扩展](docs/integration.md) · [第三方来源](THIRD_PARTY.md)
+
+## 复核裁判与交付证据
+
+[校准、回归案例与双人评审](docs/calibration.md)从相同产物、不同终判的案例开始。运行下面的命令只会使用内置控制程序和合成票。无需模型密钥、Docker 或 AtlasRuntime。
+
+```bash
+uv sync --locked
+bash scripts/calibration_demo.sh
+```
+
+打开输出目录中的 `audit/report.html` 查看盲评证据冲突，`regression/report.html` 核对 9 个回归对照，`pilot/preview-content.html` 试填离线表单。正式评审使用独立密钥和脱敏材料，详见[分发与收票](docs/calibration.md#分发与收票)。评审不会覆盖确定性原判。
 
 ## 判断一次改动是否可靠
 

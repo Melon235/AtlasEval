@@ -10,6 +10,7 @@ import yaml
 from pydantic import ValidationError
 
 from .adapters.atlas import project
+from .calibration.cli import commands as calibration_commands
 from .config import load
 from .engine import execute, plan, regrade
 from .external.cli import commands as benchmark_commands
@@ -39,6 +40,7 @@ def errors():
 
 app.add_typer(benchmark_commands(errors), name="benchmark")
 reliability_commands(app, errors)
+app.add_typer(calibration_commands(errors), name="calibration")
 
 
 @app.command("budget")

@@ -44,12 +44,13 @@ def number(value):
     return "—" if value is None else f"{value:.4g}"
 
 
-def page(title, subtitle, body, digest):
+def page(title, subtitle, body, digest, *, version="0.12"):
+    # Archived judge/reliability pages are verified byte for byte.
     return f"""<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none';style-src 'unsafe-inline'">
 <title>AtlasEval · {escape(title)}</title><style>{STYLE}{EXTRA}</style></head>
-<body><main><header><small>ATLAS EVAL　 /　 0.12</small><h1>{escape(title)}</h1>
+<body><main><header><small>ATLAS EVAL　 /　 {escape(version)}</small><h1>{escape(title)}</h1>
 <p>{escape(subtitle)}</p></header>{body}
 <footer>证据摘要　{digest}<br>仅供人工复核，所有记录均保持原判。</footer></main></body></html>
 """.encode()

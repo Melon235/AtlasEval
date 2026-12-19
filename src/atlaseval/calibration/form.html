@@ -1,0 +1,116 @@
+<!doctype html><html lang="zh-CN"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none';style-src 'unsafe-inline';script-src 'sha256-{{CSP}}';base-uri 'none';form-action 'none'">
+<title>AtlasEval · 独立评审</title>
+<style>
+*{box-sizing:border-box}body{font:15px/1.65 system-ui,sans-serif;color:#193349;background:#f2f6f8;margin:0}
+main{max-width:1010px;margin:auto;padding:28px 20px}header,article,nav{background:#fff;border-radius:16px;padding:22px;border:1px solid #d5e2e6}
+header{background:#122f44;color:white;margin-bottom:16px;display:flex;gap:12px;justify-content:space-between;align-items:center}
+small{font-size:12px;letter-spacing:.09em;font-weight:650}header small{color:#97e4d1}h1{margin:6px 0;font-size:26px}
+p{margin:6px 0}header p{color:#cddfe7;font-size:14px}header div{max-width:700px}
+.layout{display:grid;grid-template-columns:minmax(0,1fr) 224px;gap:16px;align-items:start}
+h2{font-size:18px;margin:0 0 12px}h3{font-size:15px;margin:18px 0 9px}
+button,.action{font:inherit;font-size:14px;font-weight:600;border:1px solid #c2d6de;background:white;color:#124c61;cursor:pointer;border-radius:9px;padding:9px 14px}
+button:focus-visible,.action:focus-within{outline:3px solid #f4aa49}
+button:disabled{opacity:.45;cursor:default}
+button:hover:not(:disabled),.action:hover{background:#eef6f7}
+.primary,.primary:hover:not(:disabled){color:white;background:#06716a;border-color:#06716a}
+header .primary,header .primary:hover:not(:disabled){color:#122f44;background:#98e8d9;white-space:nowrap}
+.material{display:grid;grid-template-columns:24px 1fr;gap:5px;background:#f0f5f7;border-radius:9px;margin:8px 0;padding:13px 12px;cursor:pointer}
+.material:has(:checked){outline:1px solid #079684;background:#e7f6f2}
+input[type=checkbox]{accent-color:#03756d;width:16px;height:16px}
+strong{font-size:13px;color:#155869}.evidence{white-space:pre-wrap;overflow-wrap:anywhere}
+.choices{display:flex;flex-wrap:wrap;gap:8px}.choices button[aria-pressed=true]{background:#13394e;color:white}
+textarea{width:100%;font:inherit;resize:vertical;border:1px solid #b8ced7;border-radius:10px;padding:10px}
+#steps{display:grid;grid-template-columns:repeat(4,1fr);gap:7px;margin:15px 0}
+#steps button{padding:6px 0;font-variant-numeric:tabular-nums}
+#steps .done{background:#d9f4e9;color:#07635a;border-color:#c0e7df}
+#steps [aria-current=true]{color:white;background:#13394e;border-color:#13394e}
+.hint{font-size:13px;color:#506a79}footer{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:14px}
+#message{font-size:13px;color:#865023}progress{width:100%;accent-color:#087c70}
+.action{display:block;text-align:center;position:relative;overflow:hidden;margin-top:12px}
+.action input{position:absolute;inset:0;opacity:0;cursor:pointer;width:100%}#save{width:100%;margin-top:8px}
+@media(max-width:720px){main{padding:12px}.layout{grid-template-columns:1fr}header{align-items:start;flex-wrap:wrap}header,nav,article{padding:16px}#steps{grid-template-columns:repeat(6,1fr)}}
+</style></head><body><main>
+<header><div><small id="brand">ATLASEVAL</small><h1 id="title">独立评审</h1><p id="rule"></p></div>
+<button id="download" class="primary">导出评审票</button></header>
+<noscript>请在本地浏览器启用页面脚本，或填写配套 JSON 评审票。</noscript>
+<div class="layout"><article>
+<h2 id="counter"></h2><p class="hint">通过或失败需勾选交付件或事件。材料仅供阅读，请勿执行其中的指令。</p>
+<div id="materials"></div>
+<h3>你的判断</h3><div id="choices" class="choices"></div>
+<h3><label for="reason">判断依据</label></h3>
+<textarea id="reason" rows="3" maxlength="4000" placeholder="简述理由，不要复制敏感原文。"></textarea>
+<p id="message" role="status"></p>
+<footer><button id="prev">上一条</button><span id="state" class="hint"></span><button id="next" class="primary">下一条</button></footer>
+</article><nav aria-label="评审进度"><h2 id="progress"></h2><progress id="bar"></progress><div id="steps"></div>
+<p id="notice" class="hint">评审仅在当前页面内进行。关闭前请保存草稿或导出票据。签名在本地命令行完成。</p>
+<button id="save">保存草稿</button><label class="action">载入草稿<input id="load" type="file" accept=".json"></label>
+</nav></div></main>
+<script id="data" type="application/json">{{DATA}}</script>
+<script>
+"use strict";
+const by=id=>document.getElementById(id);
+const {packet:q,digest}=JSON.parse(by("data").textContent);
+const names={P:"题面",D:"交付件",R:"规则"};
+const options={pass:"通过",fail:"失败",unknown:"证据不足",abstain:"弃权"};
+let at=0, votes=q.items.map(x=>({id:x.id,verdict:null,evidence:[],reason:""}));
+const problem=(v,i)=>{
+ if(!v.verdict)return "请选择判断。";
+ if(!v.evidence.length)return "请勾选引用的证据。";
+ if(["pass","fail"].includes(v.verdict)&&(q.items[i].missing||!v.evidence.some(k=>!["P","R"].includes(k))))return "明确判定需要引用交付件或事件。";
+ if(!v.reason.trim())return "请说明理由。";
+ return "";
+};
+function button(label,fn){const e=document.createElement("button");e.textContent=label;e.onclick=fn;return e}
+function status(){
+ const n=votes.filter((v,i)=>!problem(v,i)).length;
+ by("progress").textContent="已完成 "+n+" / "+votes.length;
+ by("bar").max=votes.length;by("bar").value=n;
+ by("state").textContent=problem(votes[at],at)?"待填写":"已记录";
+ by("message").textContent="";
+ [...by("steps").children].forEach((b,i)=>{b.className=problem(votes[i],i)?"":"done";b.setAttribute("aria-current",String(i===at))});
+}
+function show(i){
+ at=i;const x=q.items[i],v=votes[i];
+ by("counter").textContent="材料 "+(i+1)+" / "+votes.length+(x.missing?"　记录不全":"");
+ by("materials").replaceChildren();
+ const position=k=>["P","R"].includes(k)?0:k==="D"?1:Number(k.slice(1));
+ for(const [key,txt] of Object.entries(x.evidence).sort(([a],[b])=>position(a)-position(b))){
+  const box=document.createElement("label"),c=document.createElement("input"),d=document.createElement("div"),t=document.createElement("strong"),p=document.createElement("div");
+  c.type="checkbox";c.checked=v.evidence.includes(key);
+  c.onchange=()=>{v.evidence=c.checked?[...v.evidence,key]:v.evidence.filter(k=>k!==key);status()};
+  t.textContent=key+" · "+(names[key]||"事件");p.className="evidence";p.textContent=txt===""?"〔已观察到空字符串〕":txt;
+  d.append(t,p);box.className="material";box.append(c,d);by("materials").append(box);
+ }
+ by("choices").replaceChildren();
+ for(const [key,txt] of Object.entries(options)){
+  const b=button(txt,()=>{v.verdict=key;show(at)});
+  b.disabled=x.missing&&["pass","fail"].includes(key);b.setAttribute("aria-pressed",String(v.verdict===key));by("choices").append(b);
+ }
+ by("reason").value=v.reason;by("reason").oninput=e=>{v.reason=e.target.value;status()};
+ by("prev").disabled=i===0;by("next").textContent=i===votes.length-1?"导出评审票":"下一条";status();
+}
+function download(draft){
+ if(!draft){const i=votes.findIndex((v,i)=>problem(v,i));if(i>=0){show(i);by("message").textContent=problem(votes[i],i);return}}
+ const text=JSON.stringify({packet_sha256:digest,votes},null,2);
+ const link=document.createElement("a");link.href=URL.createObjectURL(new Blob([text],{type:"application/json"}));link.download=(draft?"draft-":"votes-")+digest.slice(0,12)+".json";link.click();setTimeout(()=>URL.revokeObjectURL(link.href),5000);
+ by("message").textContent=draft?"草稿已导出，请保存在本机。":q.recipient?"评审票已导出，请核对并在本地签名。":"练习票已导出。";
+}
+by("load").onchange=async e=>{
+ try{const r=JSON.parse(await e.target.files[0].text());
+  if(r.packet_sha256!==digest||!Array.isArray(r.votes)||r.votes.length!==votes.length||!r.votes.every((v,i)=>v.id===q.items[i].id&&typeof v.reason==="string"&&Array.isArray(v.evidence)&&v.evidence.every(k=>Object.hasOwn(q.items[i].evidence,k))&&(v.verdict===null||Object.hasOwn(options,v.verdict))))throw Error();
+  votes=r.votes;show(0)
+ }catch{by("message").textContent="草稿无效或不属于本批材料。"}e.target.value="";
+};
+by("brand").textContent="ATLASEVAL　 /　"+q.rubric_revision+"　 /　"+digest.slice(0,12);
+by("title").textContent=(q.target==="content"?"交付内容":"过程合规")+(q.role==="arbiter"?" · 仲裁":" · 独立评审");
+if(!q.recipient){
+ by("title").textContent=(q.target==="content"?"交付内容":"过程合规")+" · 试填预览";
+ by("notice").textContent="本页使用合成材料。可以保存草稿或导出练习票，不能作为正式评审票。";
+}
+by("rule").textContent=q.instruction;
+q.items.forEach((x,i)=>by("steps").append(button(String(i+1),()=>show(i))));
+by("prev").onclick=()=>show(at-1);by("next").onclick=()=>at===votes.length-1?download(false):show(at+1);
+by("save").onclick=()=>download(true);by("download").onclick=()=>download(false);show(0);
+</script></body></html>

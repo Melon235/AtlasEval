@@ -12,3 +12,6 @@ build/
 *.log
 budgets.sqlite3*
 .DS_Store
+
+# Local reviewer keys stay off version control
+reviewer.key
