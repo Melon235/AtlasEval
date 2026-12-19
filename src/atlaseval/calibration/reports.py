@@ -244,6 +244,8 @@ def review_page(summary, rows):
         if simulated
         else "已登记的独立密钥 · 身份由组织者核对"
     )
+    if summary["origin"] == "awaiting_panel":
+        source = "尚未登记评审人 · 当前没有签名初评 · 不生成真人一致率"
     top = tiles(
         [
             ("已收双维度初评", f"{summary['completed_reviews']}/{summary['planned_reviews']}"),
@@ -253,6 +255,8 @@ def review_page(summary, rows):
         ]
     )
     body = f"<section><h2>材料与票据</h2>{top}"
+    if summary.get("schema") == "atlaseval.study-results.v1":
+        body += f"<p>已收模型判断 {summary['model_decisions']} 项。模型与人工分别统计，只有已确认的参考标签参与比较。</p>"
     if simulated:
         body += "<p>此页的票据和预测均为内置示例。仅检验数据处理，不能评价模型能力或真人评审一致性。</p>"
     body += "<p>每例分内容和过程两项，分别收取两份独立判断。缺票、弃权、缺证和未结分歧均不作为通过或失败标签。</p></section>"

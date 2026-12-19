@@ -105,6 +105,24 @@ def _predictions(paths, packets, votes):
     return model, targets
 
 
+def _packets(panel, data):
+    packets = {}
+    for seat in ("first", "second", "model"):
+        for target in TARGETS:
+            req, refs = ballots.packet(panel, data, target, seat)
+            packets[req.digest] = (seat, req, refs)
+    return packets
+
+
+def signed_votes(panel, data, initial, arbitration, *, packets=None):
+    packets = packets or _packets(panel, data)
+    votes = {}
+    initial_hashes = _collect(initial, packets, votes)
+    disputes = _arbiter_packets(panel, data, votes)
+    arbitration_hashes = _collect(arbitration, disputes, votes)
+    return votes, disputes, initial_hashes, arbitration_hashes
+
+
 def collect(
     path,
     assignments,
@@ -126,15 +144,10 @@ def collect(
         raise ValueError("expected a different frozen panel")
     prior = dataset.Dataset.model_validate(read(previous)) if previous else None
     _assignments(panel, data, previous=prior, verify=assignments)
-    packets = {}
-    for seat in ("first", "second", "model"):
-        for target in TARGETS:
-            req, refs = ballots.packet(panel, data, target, seat)
-            packets[req.digest] = (seat, req, refs)
-    votes = {}
-    initial_hashes = _collect(initial, packets, votes)
-    disputes = _arbiter_packets(panel, data, votes)
-    arbitration_hashes = _collect(arbitration, disputes, votes)
+    packets = _packets(panel, data)
+    votes, disputes, initial_hashes, arbitration_hashes = signed_votes(
+        panel, data, initial, arbitration, packets=packets
+    )
     model, model_targets = _predictions(predictions, packets, votes)
     counts, rows = tally(data, votes, model_targets)
     summary = dict(

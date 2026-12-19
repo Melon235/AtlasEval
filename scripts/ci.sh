@@ -17,6 +17,9 @@ uv run --frozen python scripts/mock_blind_judge.py "$smoke_root/blind/request.js
 uv run --frozen atlaseval judge "$smoke_root"/portable-*/ --response "$smoke_root/votes.json" --out "$smoke_root/judge"
 uv run --frozen atlaseval judge "$smoke_root"/portable-*/ --verify "$smoke_root/judge"
 bash scripts/calibration_demo.sh "$smoke_root/calibration-demo"
+uv run --frozen python scripts/calibration_session.py prepare --out "$smoke_root/blank-review"
+uv run --frozen atlaseval calibration collect "$smoke_root/blank-review" \
+    --verify "$smoke_root/blank-review/initial"
 bench=configs/benchmarks
 uv run --frozen atlaseval benchmark prepare tau2-bench "$bench/retail" --domain retail \
     --samples 3 --fixture --revision synthetic-1 --out "$smoke_root/pack"

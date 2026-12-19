@@ -45,7 +45,7 @@ class Panel(Strict):
     dataset_sha256: Digest
     previous_sha256: Digest | None = None
     rubric: Rubric
-    reviewers: Reviewers | None  # None is reserved for the built-in simulation.
+    reviewers: Reviewers | None  # Anonymous model-only study or pilot preview.
 
     @property
     def digest(self):

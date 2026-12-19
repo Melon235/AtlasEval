@@ -1,0 +1,10 @@
+{
+  "provider": "deepseek",
+  "model": "deepseek-flash",
+  "budget_account": "atlas-eval",
+  "run_cap_cny": 3.0,
+  "input_per_million": 2.0,
+  "cached_per_million": 0.04,
+  "output_per_million": 8.0,
+  "max_output": 2048
+}

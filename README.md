@@ -2,11 +2,20 @@
 
 AtlasEval 是面向完整 Agent 的评测框架。提供任务、工作区和受控服务，记录 Agent 的模型调用、工具操作与委派，独立验证最终产物和可观测副作用。可以比较多个 Agent，也可以对同一个 Agent 的版本、并发度和重试策略做回归测试。
 
-**0.13.0** 支持 AtlasRuntime、Qwen Code、Kimi Code、外部命令、HTTP 服务和 Python 插件。Harbor 负责部分 Agent 的执行环境，AtlasEval 负责实验设计、证据、判分和统计。
+**0.13.1** 支持 AtlasRuntime、Qwen Code、Kimi Code、外部命令、HTTP 服务和 Python 插件。Harbor 负责部分 Agent 的执行环境，AtlasEval 负责实验设计、证据、判分和统计。
 
 [使用指南](docs/guide.md) · [统计、回归与盲评校准](docs/reliability.md) · [外部任务调度](docs/dispatch.md) · [外部题库与成绩核验](docs/benchmarks.md) · [能力画像与评测知识](docs/knowledge.md) · [执行轨迹与故障重放](docs/trace.md) · [配对实验](docs/study.md) · [LLM 评审与下游复用](docs/rsi.md) · [设计草案](docs/design.md) · [框架调研与源码索引](docs/research.md) · [实验协议](docs/protocol.md) · [接入与扩展](docs/integration.md) · [第三方来源](THIRD_PARTY.md)
 
 ## 复核裁判与交付证据
+
+准备[真人与模型盲评](docs/calibration-session.md)时，可以先生成空白批次，稍后再登记人员和收票。下面两条命令不会推理、发送材料或生成模拟票。输出目录须是新目录。
+
+```bash
+uv sync --locked --extra review
+.venv/bin/python scripts/calibration_session.py prepare --out runs/review-01
+```
+
+打开 `runs/review-01/initial/report.html` 查看待评状态。模型命令默认只做预检，只有显式传入 `model --execute` 与一致的计划摘要才会请求推理。
 
 [校准、回归案例与双人评审](docs/calibration.md)从相同产物、不同终判的案例开始。运行下面的命令只会使用内置控制程序和合成票。无需模型密钥、Docker 或 AtlasRuntime。
 

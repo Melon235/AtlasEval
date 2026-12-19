@@ -1,4 +1,4 @@
-"""Local calibration and evidence handling. No command calls agents or providers."""
+"""Blind review workflow. Only model --execute can call a provider."""
 
 from pathlib import Path
 from typing import Annotated
@@ -19,7 +19,7 @@ Pin = Annotated[
 def commands(errors):
     app = typer.Typer(
         no_args_is_help=True,
-        help="Audit judge coverage, reproduce failures and review evidence offline.",
+        help="Audit judge coverage, freeze review materials and run optional isolated model checks.",
     )
 
     @app.command("audit")
@@ -234,4 +234,118 @@ def commands(errors):
                 )
             )
 
+    register_session(app, errors)
     return app
+
+
+def register_session(app, errors):
+    @app.command("prepare")
+    def prepare(
+        out: Path = typer.Option(...),
+        dataset: Path | None = None,
+        rubric: Path | None = None,
+        previous: Path | None = None,
+    ):
+        """Start a new study with no votes or model calls. Default to 24 pilot cases."""
+        from . import session
+
+        with errors():
+            echo(session.prepare(out, dataset, rubric, previous))
+
+    @app.command("dispatch")
+    def dispatch(
+        root: Path,
+        study_sha256: str | None = typer.Option(None, help="The study_sha256 printed by prepare."),
+        verify: bool = False,
+    ):
+        """Create separate offline ZIPs from public/{first,second,arbiter}.json. Never send."""
+        from . import session
+
+        with errors():
+            echo(session.dispatch(root, expected=study_sha256, verify=verify))
+
+    @app.command("model")
+    def model(
+        root: Path,
+        config: Path = typer.Option(..., help="Local llama.cpp or DeepSeek Flash JSON profile."),
+        server: Path | None = typer.Option(None, help="Trusted local llama-server executable."),
+        weights: Path | None = typer.Option(None, help="Trusted local GGUF file."),
+        study_sha256: str | None = None,
+        execute: bool = typer.Option(
+            False, "--execute", help="Explicitly run inference after preflight."
+        ),
+        plan_sha256: str | None = None,
+        allow_upload: bool = typer.Option(
+            False, "--allow-upload", help="Allow sending blind evidence to DeepSeek."
+        ),
+        max_cost_cny: float | None = typer.Option(None, min=0),
+        out: Output = None,
+    ):
+        """Default to read-only preflight. Executing requires a matching plan digest."""
+        from . import judging
+
+        with errors():
+            info = judging.run(
+                root,
+                config,
+                expected=study_sha256,
+                server=server,
+                weights=weights,
+                execute=execute,
+                plan_sha256=plan_sha256,
+                allow_upload=allow_upload,
+                max_cost_cny=max_cost_cny,
+                out=out,
+            )
+            echo(info)
+            if not info.get("ready", True):
+                raise typer.Exit(1)
+
+    @app.command("verify-model")
+    def verify_model(
+        root: Path,
+        run: Path,
+        summary_sha256: str = typer.Option(...),
+        study_sha256: str | None = None,
+    ):
+        """Rebuild and verify isolated model receipts offline without calling a provider."""
+        from . import judging, session
+
+        with errors():
+            info = judging.verify(session.load(root, study_sha256), run, summary_sha256)
+            info.pop("ballots")
+            echo(info)
+
+    @app.command("collect")
+    def collect(
+        root: Path,
+        study_sha256: str | None = None,
+        panel_sha256: str | None = None,
+        model_run: Path | None = None,
+        model_sha256: str | None = None,
+        require_complete: bool = typer.Option(
+            False,
+            "--require-complete",
+            help="Exit 1 if initial reviews or arbitration are pending.",
+        ),
+        out: Output = None,
+        verify: Verify = None,
+        summary_sha256: Pin = None,
+    ):
+        """Check signed inboxes and optional pinned model results. Output new progress or verify."""
+        from . import session
+
+        with errors():
+            info = session.collect(
+                root,
+                expected=study_sha256,
+                panel_sha256=panel_sha256,
+                model_run=model_run,
+                model_sha256=model_sha256,
+                out=out,
+                verify=verify,
+                summary_sha256=summary_sha256,
+            )
+            echo(info)
+            if require_complete and not info["collection_complete"]:
+                raise typer.Exit(1)
