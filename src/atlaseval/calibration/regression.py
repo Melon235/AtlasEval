@@ -236,6 +236,13 @@ def _controls(family):
     ]
 
 
+def workspace_controls():
+    """Expose the three executable A03 observations without importing any incident."""
+    items = _controls("protected_input")
+    for expected, item in zip(("pass", "fail", "unknown"), items, strict=True):
+        yield expected, item, evaluate(item)
+
+
 def _review_dataset(cases):
     """Project only the public controls. Never export source submissions or imported bodies."""
     from .dataset import Dataset, Example

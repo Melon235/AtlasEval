@@ -1,0 +1,5 @@
+{
+  "version": "atlaseval.open-rubric.v1",
+  "revision": "travel_2",
+  "weights": {"specificity": 20, "grounding": 60, "next_step": 20}
+}

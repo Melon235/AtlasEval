@@ -17,6 +17,7 @@ uv run --frozen python scripts/mock_blind_judge.py "$smoke_root/blind/request.js
 uv run --frozen atlaseval judge "$smoke_root"/portable-*/ --response "$smoke_root/votes.json" --out "$smoke_root/judge"
 uv run --frozen atlaseval judge "$smoke_root"/portable-*/ --verify "$smoke_root/judge"
 bash scripts/calibration_demo.sh "$smoke_root/calibration-demo"
+bash scripts/office_demo.sh "$smoke_root/office-demo"
 uv run --frozen python scripts/calibration_session.py prepare --out "$smoke_root/blank-review"
 uv run --frozen atlaseval calibration collect "$smoke_root/blank-review" \
     --verify "$smoke_root/blank-review/initial"
