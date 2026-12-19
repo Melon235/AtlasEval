@@ -215,3 +215,19 @@ def test_candidates_approval_identity_and_dedup(sealed, tmp_path):
     assert result["matching"] == 3
     (c / "candidate.json").write_text(raw.replace("observed_scope", "analogous_synthetic"))
     cli(*args, "--verify", tmp_path / "accepted", code=2)
+
+
+def test_diagnostic_telemetry_compatibility_remains_strict():
+    # A Cloud control run can carry these newer optional fields even on fixture trials.
+    from atlaseval.domain import Span, Telemetry
+
+    telemetry = Telemetry.model_validate(dict(fixed_graph=None, fixed_graph_sha256=None))
+    span = Span.model_validate(dict(kind="agent", name="control", effective_max_tokens=None))
+    assert telemetry == Telemetry() and span == Span(kind="agent", name="control")
+    assert Span(kind="model", name="vote", effective_max_tokens=32).effective_max_tokens == 32
+    with pytest.raises(ValueError):
+        Span(kind="model", name="vote", effective_max_tokens=True)
+    with pytest.raises(ValueError):
+        Telemetry(fixed_graph_sha256="invalid")
+    with pytest.raises(ValueError):
+        Telemetry(unrecognized_signal=None)

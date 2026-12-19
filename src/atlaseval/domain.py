@@ -475,6 +475,8 @@ class Telemetry(Record):
     sandbox_host_separation: bool | None = None
     sandbox_destroyed: bool | None = None
     plan_digest: str | None = None
+    fixed_graph: Literal["read_write", "read_write_review"] | None = None
+    fixed_graph_sha256: str | None = Field(None, pattern="^[a-f0-9]{64}$")
     planner_attempts: int | None = Field(None, ge=0, le=2)
     planner_hint_sent: bool | None = None
     writer_read_hint_sent: bool | None = None
@@ -571,6 +573,11 @@ class WorkerExecution(Record):
     phase: Literal["normal", "remind", "finish_tools", "text_only"]
     closeout_issue: Literal["work_pending", "tool_blocked", "incomplete"] | None = None
     admission_rejection: AdmissionRejection | None = None
+    # Only reported requests are included. Rejections have their own record.
+    completion_reserves: list[TokenCount] | None = None
+    reader_brief: bool | None = Field(default=None, strict=True)
+    reader_preferred_tokens: TokenCount | None = None
+    reader_headroom: TokenCount | None = None
 
 
 class Span(Record):
@@ -627,6 +634,7 @@ class Span(Record):
     received: int | None = Field(None, ge=0)
     cached: int | None = Field(None, ge=0)
     estimated_input: int | None = Field(None, ge=0)
+    effective_max_tokens: int | None = Field(None, ge=1, strict=True)
     remaining_tokens: int | None = Field(None, ge=0)
     reasoning_tokens: int | None = Field(None, ge=0)
     reasoning_observed: bool | None = None
