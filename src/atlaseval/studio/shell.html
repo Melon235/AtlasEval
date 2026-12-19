@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light dark">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; connect-src __CONNECT__; img-src data:; style-src 'unsafe-inline'; script-src 'sha256-__HASH__'; base-uri 'none'; form-action 'none'">
+  <title>AtlasEval Studio</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 36 36'%3E%3Cpath fill='%235b58ed' d='M2 31 16 4h6L9 31zM22 10l13 21h-9l-8-14z'/%3E%3C/svg%3E">
+  <style>__STYLES__</style>
+</head>
+<body>
+  <a class="skip" href="#content" data-action="skip">跳到内容</a>
+  <button id="scrim" data-action="sidebar" aria-label="关闭导航" tabindex="-1"></button>
+  <aside id="sidebar" aria-label="工作区导航"></aside>
+  <div id="shell">
+    <header id="bar"></header>
+    <main id="content" tabindex="-1"></main>
+  </div>
+  <dialog id="modal" aria-labelledby="modal-title"></dialog>
+  <div id="toast" role="status" aria-live="polite"></div>
+  <div id="tip" role="tooltip" hidden></div>
+  <noscript>本地工作台需要浏览器启用 JavaScript。</noscript>
+  <script id="payload" type="application/json">__DATA__</script>
+  <script>__SCRIPTS__</script>
+</body>
+</html>

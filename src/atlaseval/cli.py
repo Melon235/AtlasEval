@@ -19,6 +19,7 @@ from .office.cli import commands as office_commands
 from .reliability.cli import register as reliability_commands
 from .report import render
 from .storage import read_json, write_json
+from .studio.cli import register as studio_commands
 
 app = typer.Typer(
     no_args_is_help=True,
@@ -43,6 +44,7 @@ app.add_typer(benchmark_commands(errors), name="benchmark")
 reliability_commands(app, errors)
 app.add_typer(calibration_commands(errors), name="calibration")
 app.add_typer(office_commands(errors), name="office")
+studio_commands(app, errors)
 
 
 @app.command("budget")

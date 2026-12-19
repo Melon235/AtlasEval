@@ -200,7 +200,8 @@ def run(out, *, rubric=None, client=None, lines=None, send=None):
     return _build(plan, batch, out=out)[0]
 
 
-def _restore(root, expected):
+def restore(root, expected=None):
+    """Rebuild and validate the whole bundle before returning any observations."""
     plan = Plan.model_validate(read(root / "plan.json"))
     if plan.client is None:
         batch = harness.controls()
@@ -212,7 +213,7 @@ def _restore(root, expected):
 
 
 def verify(root, expected=None):
-    return _restore(root, expected)[-1]
+    return restore(root, expected)[-1]
 
 
 def regrade(root, rubric, *, expected=None, **output):
@@ -220,7 +221,7 @@ def regrade(root, rubric, *, expected=None, **output):
 
     separate(output.get("out"), root)
     new = load_rubric(rubric)
-    plan, traces, scores, info = _restore(root, expected)
+    plan, traces, scores, info = restore(root, expected)
     if new.revision == plan.rubric.revision:
         raise ValueError("a regrade requires a different revision")
     rows = []
